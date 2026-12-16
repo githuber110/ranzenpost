@@ -1,5 +1,11 @@
+function absenceChild() {
+  const current = currentChild();
+  return isOwnProfile(current) ? linkedChildren()[0] || null : current;
+}
+
 function absenceSchoolId() {
-  const fromChild = currentConnectionId();
+  const child = absenceChild();
+  const fromChild = isOwnProfile(currentChild()) ? schoolOfChild(child) || soleSchoolId() : currentConnectionId();
   if (fromChild) return fromChild;
   return state.absenceSchool && connectionOf(state.absenceSchool) ? state.absenceSchool : "";
 }
@@ -44,7 +50,8 @@ function absenceStale(box) {
 
 function absenceView() {
   const view = el("div", {});
-  if (childPillsShown()) view.append(childPills(state.childId, selectChild));
+  const linked = linkedChildren();
+  if (manySchools() && linked.length > 1) view.append(childPills((absenceChild() || {}).key, selectChild, linked));
   if (!absenceSchoolId() && manySchools()) {
     view.append(absenceSchoolBlock());
     return view;
@@ -1499,7 +1506,7 @@ async function submitAbsence() {
       result = await absencePost(payload, attachments);
     }
     if (result && result.ok) return absenceSettled(apiMessage(result, "absence.submit.ok"), "good");
-    if (result && result.uncertain) return absenceSettled(apiMessage(result, "absence.older.sendUnclear"), "bad");
+    if (result && (result.uncertain || result.moved)) return absenceSettled(apiMessage(result, "absence.older.sendUnclear"), "bad");
     toast(apiMessage(result, "absence.submit.rejected"), "bad");
     return t("absence.review.rejected");
   } catch (error) {
@@ -1889,7 +1896,7 @@ async function submitOlderAbsence(form) {
     return true;
   }
   if (result && result.uncertain) olderRemember(payload, key);
-  if (result && (result.ok || result.uncertain)) {
+  if (result && (result.ok || result.uncertain || result.moved)) {
     closeAbsenceForm();
     state.absence = null;
     toast(apiMessage(result, "absence.submit.ok"), result.ok ? "good" : "bad");
@@ -2039,13 +2046,13 @@ function olderLiveSends() {
 
 function olderSettleSends(data, school) {
   if (!absenceOlderSource(data)) return;
-  const listed = (data.entries || []).filter((entry) => !entry.unconfirmed).map((entry) => olderSendKey(entry));
+  const listed = (data.entries || []).filter((entry) => entry.source === "older_page" && !entry.unconfirmed).map((entry) => olderSendKey(entry));
   olderSends = olderLiveSends().filter((send) => send.school !== school || !listed.includes(send.key));
 }
 
 function olderLocalEntries(data, school) {
   if (!absenceOlderSource(data)) return [];
-  const shown = (data.entries || []).map((entry) => olderSendKey(entry));
+  const shown = (data.entries || []).filter((entry) => entry.source === "older_page").map((entry) => olderSendKey(entry));
   return olderLiveSends().filter((send) => send.school === school && !shown.includes(send.key)).map((send, index) => ({
     id: `older:local:${index}`,
     kind: "absence",

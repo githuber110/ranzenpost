@@ -48,13 +48,14 @@ in the sidebar, a dashboard card and entities for automations.
 - **Overview and settings**: an overview dashboard with unread badges, and settings for subject and
   teacher names and colours, lesson times, phone numbers and notifications.
 - **Accounts without a linked profile** finish the setup and use what the account offers, for
-  example chat, noticeboards, holidays and school events.
+  example chat, noticeboards, holidays and school events. An account with its own timetable also gets a
+  profile with timetable and substitutions.
 - **Six languages**: German, English, Arabic (right-to-left), Turkish, Russian and Ukrainian.
   Pick one in the setup wizard or under Settings; the default follows your device.
 - **Calendar subscription**: set up per child from Settings: pick lessons, school holidays,
   public holidays, marked exams, approved absences, own entries and school events, then subscribe
   your calendar app to the generated link. An account without a linked profile gets one per school with
-  holidays and school events.
+  holidays and school events and, if it has its own timetable, one for that timetable.
 - **Help**: **Settings → Help → Report a problem → Save report** writes `ranzenpost-report.zip`
   with versions, the structure of each IServ module and the log. Names, amounts and secrets are
   removed. For modules run by another provider, such as Klassengeld, the report signs in there once.

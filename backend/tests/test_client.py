@@ -430,3 +430,24 @@ def test_delete_totp_token_refuses_an_id_that_is_not_a_uuid(token_id):
     with pytest.raises(DataError):
         client.delete_totp_token(token_id, "654321", "csrf-delete-token")
     assert session.deleted_url is None
+
+
+def test_a_fetch_with_headers_sends_them_and_bypasses_the_kept_answers():
+    seen = []
+
+    class HeaderSession:
+        headers = {}
+        cookies = None
+
+        def get(self, url, timeout=None, params=None, headers=None):
+            seen.append((url, headers))
+            return FakeResponse("{}", url)
+
+    client = IServClient(BASE, session=HeaderSession())
+    kept = client.fetch_and_keep("/iserv/file/-/Files")
+    client.fetch("/iserv/file/-/Files", headers={"X-Requested-With": "XMLHttpRequest"})
+    assert client.fetch("/iserv/file/-/Files") is kept
+    assert seen == [
+        (BASE + "/iserv/file/-/Files", None),
+        (BASE + "/iserv/file/-/Files", {"X-Requested-With": "XMLHttpRequest"}),
+    ]

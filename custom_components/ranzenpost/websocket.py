@@ -14,7 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from .api import Child, Event, RanzenpostError
 from .const import CALENDAR_MODULES, DOMAIN, KIND_OWN_ENTRIES, OWN_ENTRIES_MAX_DAYS, PURPOSE_CARD, WS_OWN_ENTRIES
 from .coordinator import RanzenpostCoordinator, selected_children
-from .devices import device_ref
+from .devices import device_ref, owned_by
 
 ERROR_BAD_RANGE = "bad_range"
 ERROR_UNAVAILABLE = "unavailable"
@@ -29,7 +29,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
 def child_of_device(hass: HomeAssistant, device_id: str) -> tuple[RanzenpostCoordinator, Child] | None:
     device = dr.async_get(hass).async_get(device_id)
     ref = device_ref(device)
-    if device is None or ref is None or not ref.is_child or ref.entry_id not in device.config_entries:
+    if device is None or ref is None or not ref.is_child or not owned_by(device, ref.entry_id):
         return None
     entry = hass.config_entries.async_get_entry(ref.entry_id)
     if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:

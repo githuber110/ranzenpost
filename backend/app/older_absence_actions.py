@@ -210,6 +210,8 @@ class OlderAbsenceActions:
         if payload.get("send_again") is not True and (before or self._recently_sent(child_id, sent)):
             logger.info("school#%s older absence report held back: the same profile and days were reported before", self.connection.id)
             return messages.result(False, ALREADY_SENT_KEY, already_sent=True)
+        if not self.absences.older_source():
+            return self.absences._source_moved()
         answer = self._send(client, form, form_pairs(form, values), form_url, "report", files)
         if self._listed_more(client, child, sent, before):
             return messages.result(True, SENT_KEY)

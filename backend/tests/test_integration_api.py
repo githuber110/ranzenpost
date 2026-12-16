@@ -595,7 +595,7 @@ def test_lesson_events_carry_the_feed_texts_and_the_cancelled_flag(tmp_path):
     assert timed[0]["uid"].endswith("@ranzenpost.local")
     assert "Deutsch" in timed[0]["summary"]
     assert "Datum" in timed[0]["description"]
-    assert set(timed[0]) == {"uid", "summary", "description", "location", "start", "end", "all_day", "cancelled", "color", "subject_code", "subject", "name", "kind", "teacher", "substitution", "moved"}
+    assert set(timed[0]) == {"uid", "summary", "description", "location", "start", "end", "all_day", "cancelled", "color", "subject_code", "subject", "name", "kind", "teacher", "substitution", "moved", "shared_with"}
     assert timed[0]["teacher"] == "Behrens"
 
 

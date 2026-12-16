@@ -1,6 +1,8 @@
 import json
 import logging
 
+import pytest
+
 from app import reportmail
 from tests.mail_fakes import FakeImap
 from tests.mail_fakes import FakeSieveTransport
@@ -208,3 +210,49 @@ def test_mail_rules_are_not_asked_again_when_the_sieve_port_was_not_reached(tmp_
     assert "- ManageSieve 4190: not reached (TimeoutError)" in lines
     assert "- Sieve scripts: not read (port not reached)" in lines
     assert opened == []
+
+
+@pytest.mark.parametrize("answers, read, line", [
+    ([True], [], "- IMAP: not read, time budget reached"),
+    ([False, True], ["imap"], "- Sieve and mail settings: not read, time budget reached"),
+    ([False, False, True], ["imap", "sieve"], "- Mail settings: not read, time budget reached"),
+])
+def test_the_mail_part_opens_no_new_connection_once_the_report_time_is_used_up(monkeypatch, answers, read, line):
+    asked = []
+
+    class Mail:
+        def structure(self):
+            asked.append("imap")
+            return {}
+
+        def school_host(self):
+            return ""
+
+        def sieve_structure(self):
+            asked.append("sieve")
+            return {}
+
+    class Connection:
+        def mail(self):
+            return Mail()
+
+        def mail_web(self):
+            raise AssertionError("the mail settings were read")
+
+    remaining = iter(answers)
+    monkeypatch.setattr(reportmail, "web_lines", lambda fetcher: [])
+    monkeypatch.setattr(reportmail, "imap_lines", lambda structure: [])
+    monkeypatch.setattr(reportmail, "sieve_lines", lambda structure: [])
+    budget = type("Budget", (), {"expired": lambda self: next(remaining)})()
+    lines = reportmail.mail_lines(type("Fetcher", (), {"budget": budget})(), Connection())
+    assert line in lines
+    assert asked == read
+
+
+def test_the_mail_settings_ask_nothing_more_once_the_report_time_is_used_up(tmp_path):
+    service, school, _ = service_with_web(tmp_path)
+    reader = service.connection(school).mail_web()
+    structure = reader.structure(lambda: True)
+    assert structure["probes"] and all(probe["verdict"] == "time budget reached" for probe in structure["probes"])
+    assert not any(lookup["answers"] for lookup in structure["lookups"])
+    assert "not read (time budget reached)" in "\n".join(reportmail.web_settings_lines(structure))

@@ -8,6 +8,14 @@ from homeassistant.helpers import device_registry as dr
 from .api import Child, Modules
 from .const import DOMAIN, MODULES
 
+
+def device_info_keys(kind: type = dr.DeviceInfo) -> frozenset[str]:
+    fields = getattr(kind, "__dataclass_fields__", None)
+    return frozenset(fields if fields is not None else getattr(kind, "__annotations__", {}))
+
+
+VIA_DEVICE_ID = "via_device_id" in device_info_keys()
+
 DEVICE_SCHOOL = "school"
 DEVICE_CHILD = "child"
 IDENTIFIER_SEPARATOR = ":"
@@ -61,12 +69,26 @@ def data_of_device(hass: HomeAssistant, ref: DeviceRef):
     return getattr(coordinator, "data", None)
 
 
+def owned_by(device: dr.DeviceEntry, entry_id: str) -> bool:
+    if getattr(device, "is_composite_device", False) or not hasattr(device, "config_entry_id"):
+        return entry_id in device.config_entries
+    return device.config_entry_id == entry_id
+
+
 @callback
 def entry_device(registry: dr.DeviceRegistry, entry_id: str, identifier: tuple[str, str]) -> dr.DeviceEntry | None:
     if hasattr(registry, "async_get_device_by_identifier"):
         return registry.async_get_device_by_identifier(identifier=identifier, config_entry_id=entry_id)
     device = registry.async_get_device(identifiers={identifier})
-    return device if device is not None and entry_id in device.config_entries else None
+    return device if device is not None and owned_by(device, entry_id) else None
+
+
+@callback
+def create_device(registry: dr.DeviceRegistry, entry_id: str, device_info: dr.DeviceInfo) -> dr.DeviceEntry:
+    create = getattr(registry, "async_get_or_create_from_info", None)
+    if create is not None:
+        return create(config_entry_id=entry_id, device_info=device_info)
+    return registry.async_get_or_create(config_entry_id=entry_id, **device_info)
 
 
 @callback

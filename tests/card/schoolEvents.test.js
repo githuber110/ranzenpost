@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { INGRESS_PATH, apiCallsFor, makeHass } from "./fakeHass.js";
+import { INGRESS_PATH, OTHER_CHILDREN, apiCallsFor, makeHass } from "./fakeHass.js";
 import { freezeClock, loadCard, mountCard, texts } from "./loadCard.js";
 
 const SCHOOL_EVENTS = "calendar.ranzenpost_school_school_events";
@@ -127,5 +127,33 @@ describe("the school events block", () => {
     expect(part(card, ".tag")).toEqual(["Sample School", "Other School", "Sample School", "Other School"]);
     expect(apiCallsFor(hass, SCHOOL_EVENTS)).toHaveLength(1);
     expect(apiCallsFor(hass, "calendar.ranzenpost_school_other_school_school_events")).toHaveLength(1);
+  });
+
+  it("shows a child the events that another account of its school holds for both", async () => {
+    const first = SCHOOL_EVENTS;
+    const second = "calendar.ranzenpost_school_other_school_school_events";
+    const concert = { ...timed("concert", "Concert", "2026-09-04T18:00:00+02:00", "2026-09-04T19:00:00+02:00"), shared_with: [OTHER_CHILDREN[0].school] };
+    const own = timed("own", "Only the first account", "2026-09-05T18:00:00+02:00", "2026-09-05T19:00:00+02:00");
+    const exam = timed("exam", "Maths exam", "2026-09-07T08:00:00+02:00", "2026-09-07T09:00:00+02:00");
+    const events = { [first]: [concert, own], [second]: [exam] };
+
+    const filtered = await mountCard({ blocks: ["school_events"], children: [OTHER_CHILDREN[0].id] }, makeHass({ twoSchools: true, schoolEvents: true, events }));
+    expect(part(filtered, ".row-title")).toEqual(["Concert", "Maths exam"]);
+    expect(filtered.shadowRoot.querySelectorAll('.block[data-block="school_events"] .tag')).toHaveLength(0);
+
+    const all = await mountCard({ blocks: ["school_events"] }, makeHass({ twoSchools: true, schoolEvents: true, events }));
+    expect(part(all, ".row-title")).toEqual(["Concert", "Only the first account", "Maths exam"]);
+  });
+
+  it("says so when the calendar of the other account could not be read", async () => {
+    const second = "calendar.ranzenpost_school_other_school_school_events";
+    const exam = timed("exam", "Maths exam", "2026-09-07T08:00:00+02:00", "2026-09-07T09:00:00+02:00");
+    const hass = makeHass({ twoSchools: true, schoolEvents: true, events: { [second]: [exam] } });
+    const read = hass.callApi.bind(hass);
+    hass.callApi = (method, path) => (path.startsWith(`calendars/${SCHOOL_EVENTS}?`) ? Promise.reject(new Error("down")) : read(method, path));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const card = await mountCard({ blocks: ["school_events"], children: [OTHER_CHILDREN[0].id] }, hass);
+    expect(part(card, ".row-title")).toEqual(["Maths exam"]);
+    expect(part(card, ".row-note")).toHaveLength(1);
   });
 });

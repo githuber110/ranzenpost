@@ -19,7 +19,7 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.ranzenpost.const import CHILD_TRIGGERS, DOMAIN, SCHOOL_NOTICE_TRIGGERS, SCHOOL_TRIGGERS
 from custom_components.ranzenpost.device_trigger import async_get_triggers, async_validate_trigger_config
 
-from . import CHILD_1, CHILD_2, SCHOOL, fixture, mock_addon, setup_entry
+from . import CHILD_1, CHILD_2, SCHOOL, find_device, fixture, mock_addon, setup_entry
 
 INTEGRATION = pathlib.Path(__file__).resolve().parents[3] / "custom_components" / "ranzenpost"
 FRESH_CANCELLATION = {
@@ -35,11 +35,11 @@ FRESH_CANCELLATION = {
 
 
 def child_device(hass, entry, child_key=CHILD_1):
-    return dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{child_key}")})
+    return find_device(dr.async_get(hass), (DOMAIN, f"child:{entry.entry_id}:{child_key}"))
 
 
 def school_device(hass, entry):
-    return dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    return find_device(dr.async_get(hass), (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
 
 
 def trigger_of(device_id, kind):

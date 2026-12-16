@@ -17,7 +17,7 @@ from custom_components.ranzenpost.api import School
 from custom_components.ranzenpost.const import DOMAIN
 from custom_components.ranzenpost.signals import Signal, school_notice_signals
 
-from . import CHILD_1, CHILD_2, SCHOOL, fixture, mock_addon, route, setup_entry
+from . import CHILD_1, CHILD_2, SCHOOL, find_device, fixture, mock_addon, route, setup_entry
 
 LETTERS = "sensor.ranzenpost_school_unread_letters"
 POSTS = "sensor.ranzenpost_school_unread_posts"
@@ -55,7 +55,7 @@ def school_payload(letters=None, posts=None):
 
 
 def school_device(hass, entry):
-    return dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    return find_device(dr.async_get(hass), (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
 
 
 def ranzenpost_entities(hass):

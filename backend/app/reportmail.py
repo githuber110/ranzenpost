@@ -339,9 +339,18 @@ def sieve_lines(structure):
     return lines
 
 
+def _expiry_of(fetcher):
+    budget = getattr(fetcher, "budget", None)
+    return budget.expired if budget is not None else lambda: False
+
+
 def mail_lines(fetcher, connection, greet=None):
     lines = [MAIL_HEAD]
     lines.extend(web_lines(fetcher))
+    expired = _expiry_of(fetcher)
+    if expired():
+        lines.append("- IMAP: not read, time budget reached")
+        return lines
     reader = getattr(connection, "mail", None)
     if not callable(reader):
         lines.append("- IMAP: not read")
@@ -354,6 +363,9 @@ def mail_lines(fetcher, connection, greet=None):
         structure = {"error": "not read (%s)" % error_kind(error)}
         service = None
     lines.extend(imap_lines(structure))
+    if expired():
+        lines.append("- Sieve and mail settings: not read, time budget reached")
+        return lines
     host = service.school_host() if service is not None else ""
     reached = True
     if host:
@@ -370,9 +382,11 @@ def mail_lines(fetcher, connection, greet=None):
             sieve_structure = {"error": "not read (%s)" % error_kind(error)}
         lines.extend(sieve_lines(sieve_structure))
     web = getattr(connection, "mail_web", None)
-    if callable(web):
+    if expired():
+        lines.append("- Mail settings: not read, time budget reached")
+    elif callable(web):
         try:
-            settings_structure = web().structure()
+            settings_structure = web().structure(expired)
         except Exception as error:
             logger.info("mail report: mail settings not read: %s", failure_cause(error))
             settings_structure = {"error": "not read (%s)" % error_kind(error)}

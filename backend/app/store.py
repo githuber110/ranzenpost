@@ -14,6 +14,8 @@ CORRUPT_SUFFIX = ".corrupt"
 SCHEMA_VERSION = 2
 CONNECTION_ID_BYTES = 4
 KEY_SEPARATOR = ":"
+OWN_CHILD_PREFIX = "own:"
+OWN_PROFILE_KEY = "own_profile"
 SECRETS_DIR_NAME = "secrets"
 SECRETS_SUFFIX = ".enc"
 LEGACY_SECRETS_NAME = "secrets.enc"
@@ -217,6 +219,33 @@ def split_child_key(key):
 
 def connection_of_key(key):
     return split_child_key(key)[0]
+
+
+def own_child_id(account_id):
+    return f"{OWN_CHILD_PREFIX}{account_id}"
+
+
+def is_own_profile(child):
+    return isinstance(child, dict) and child.get(OWN_PROFILE_KEY) is True
+
+
+def linked_children(children):
+    return [child for child in children or [] if not is_own_profile(child)]
+
+
+def own_profile_gone(config, child_id):
+    child_id = str(child_id or "")
+    if not child_id.startswith(OWN_CHILD_PREFIX):
+        return False
+    return all(str(child.get("child_id") or "") != child_id for child in (config or {}).get("children") or [] if isinstance(child, dict))
+
+
+def names_own_profile(value):
+    return str(value or "").startswith(OWN_CHILD_PREFIX) or is_own_key(value)
+
+
+def is_own_key(key):
+    return split_child_key(key)[1].startswith(OWN_CHILD_PREFIX)
 
 
 def owning_connection(entry):
@@ -529,6 +558,30 @@ class Store:
         edit(self, self.load_integration_state, self.save_integration_state, drop_school)
 
     def _drop_child_keys(self, connection_id):
+        self._drop_owned(lambda entry: owning_connection(entry) == connection_id, lambda key: connection_of_key(key) == connection_id)
+
+        def drop_schools(snapshot):
+            for field in SCHOOL_SNAPSHOT_FIELDS:
+                schools = snapshot.get(field)
+                if isinstance(schools, dict):
+                    schools.pop(connection_id, None)
+
+        edit(self, self.load_calendar_snapshot, self.save_calendar_snapshot, drop_schools)
+
+    def forget_own_profile(self, connection_id):
+        def owned(key):
+            return is_own_key(key) and connection_of_key(key) == connection_id
+
+        def drop_changes(state):
+            if isinstance(state.get("changes"), list):
+                state["changes"] = [
+                    entry for entry in state["changes"] if not (isinstance(entry, dict) and owned(entry.get("child_key")))
+                ]
+
+        self._drop_owned(lambda entry: owned(entry.get("child_key")), owned)
+        edit(self, self.load_integration_state, self.save_integration_state, drop_changes)
+
+    def _drop_owned(self, entry_gone, key_gone):
         for load, save, holder in (
             (self.load_marks, self.save_marks, "marks"),
             (self.load_cancellations, self.save_cancellations, "cancellations"),
@@ -542,7 +595,7 @@ class Store:
                 data[holder] = [
                     entry
                     for entry in entries
-                    if not (isinstance(entry, dict) and owning_connection(entry) == connection_id)
+                    if not (isinstance(entry, dict) and entry_gone(entry))
                 ]
 
             edit(self, load, save, drop)
@@ -550,13 +603,7 @@ class Store:
         def drop_children(snapshot):
             children = snapshot.get("children")
             if isinstance(children, dict):
-                snapshot["children"] = {
-                    key: value for key, value in children.items() if connection_of_key(key) != connection_id
-                }
-            for field in SCHOOL_SNAPSHOT_FIELDS:
-                schools = snapshot.get(field)
-                if isinstance(schools, dict):
-                    schools.pop(connection_id, None)
+                snapshot["children"] = {key: value for key, value in children.items() if not key_gone(key)}
 
         edit(self, self.load_calendar_snapshot, self.save_calendar_snapshot, drop_children)
 

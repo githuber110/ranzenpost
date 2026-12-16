@@ -11,17 +11,17 @@ from pytest_homeassistant_custom_component.common import async_get_device_automa
 from custom_components.ranzenpost.const import CHILD_CONDITIONS, DOMAIN
 from custom_components.ranzenpost.device_condition import async_condition_from_config, async_validate_condition_config
 
-from . import CHILD_1, CHILD_2, SCHOOL, fixture, route, setup_entry
+from . import CHILD_1, CHILD_2, SCHOOL, find_device, fixture, route, setup_entry
 
 FROZEN_LESSON_END = "2026-09-02T07:46:00+00:00"
 
 
 def child_device(hass, entry, child_key=CHILD_1):
-    return dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{child_key}")})
+    return find_device(dr.async_get(hass), (DOMAIN, f"child:{entry.entry_id}:{child_key}"))
 
 
 def school_device(hass, entry):
-    return dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    return find_device(dr.async_get(hass), (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
 
 
 def condition_of(device_id, kind):

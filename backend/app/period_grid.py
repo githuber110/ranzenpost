@@ -347,6 +347,15 @@ def merge_profile(config, child_id, lessons, vacations=()):
     return merged
 
 
+def forget_profiles(config, prefix):
+    grid = dict(grid_of(config))
+    for name in (PROFILE_LAYER, SEEN_LAYER):
+        if isinstance(grid.get(name), dict):
+            grid[name] = {child_id: days for child_id, days in grid[name].items() if not str(child_id).startswith(prefix)}
+    if grid:
+        config[GRID_KEY] = grid
+
+
 def spans_for(rows, periods):
     wanted = set(periods or ())
     return sorted((row["start"], row["end"], row["number"]) for row in rows if row["number"] in wanted)

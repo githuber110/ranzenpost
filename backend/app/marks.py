@@ -305,6 +305,8 @@ class MarkRegistry:
             "updated_at": stamp,
         }
         with self._lock:
+            if not known_child(self.store.load_config(), child_key):
+                raise MarkError(ERROR_CHILD)
             entries = self._read()
             self._refuse_duplicate(entries, entry)
             entries.append(entry)

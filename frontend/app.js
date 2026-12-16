@@ -228,11 +228,18 @@ function layoutBlocks() {
 }
 
 function offeredBlocks(surface) {
-  return layoutBlocks().offeredBlocks(moduleOn, surface, noChildren());
+  return layoutBlocks().offeredBlocks((name) => moduleOn(name) && !(name === "absences" && noLinkedChildren()), surface, noChildren());
+}
+
+function ownProfileDefaults() {
+  const usual = layoutBlocks().defaultOverviewBlocks(false);
+  const keys = usual.map((block) => block.key);
+  return usual.concat(layoutBlocks().defaultOverviewBlocks(true).filter((block) => !keys.includes(block.key)));
 }
 
 function enabledOverviewBlocks() {
-  const raw = state.config && Array.isArray(state.config.overview_blocks) ? state.config.overview_blocks : null;
+  const saved = state.config && Array.isArray(state.config.overview_blocks) ? state.config.overview_blocks : null;
+  const raw = saved || (!noChildren() && noLinkedChildren() ? ownProfileDefaults() : null);
   return layoutBlocks().normalizeOverviewBlocks(raw, offeredBlocks("overview"), noChildren());
 }
 
@@ -263,9 +270,14 @@ function noChildren() {
   return state.childrenRead === true && !state.childrenFailure && !state.children.length;
 }
 
+function noLinkedChildren() {
+  return state.childrenRead === true && !state.childrenFailure && !linkedChildren().length;
+}
+
 function viewAvailable(key) {
   if (key === "settings") return true;
   if (noChildren() && CHILD_VIEWS.includes(key)) return false;
+  if (key === "absence" && noLinkedChildren()) return false;
   if (!anyModuleOn()) return key === "overview";
   const needs = VIEW_MODULES[key] || [];
   return !needs.length || needs.some(moduleOn);
@@ -2192,7 +2204,7 @@ function childNameSharedWith(child, sameSchool) {
   if (!key) return false;
   const school = schoolOfChild(child);
   return state.children.some((other) =>
-    other !== child && other.key !== child.key && childNameKey(other) === key && (schoolOfChild(other) === school) === sameSchool);
+    other !== child && other.key !== child.key && (isOwnProfile(child) || !isOwnProfile(other)) && childNameKey(other) === key && (schoolOfChild(other) === school) === sameSchool);
 }
 
 function childShortName(child) {

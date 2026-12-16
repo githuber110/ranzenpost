@@ -57,6 +57,8 @@ function screenScroll(window) {
   return window.eval("document.querySelector('.screen').scrollTop");
 }
 
+const VIEW_KEYS = views(loadApp().window);
+
 describe("every view is entered in a defined state", () => {
   test("every view the app can show declares its entry defaults", () => {
     const { window } = loadApp();
@@ -74,32 +76,28 @@ describe("every view is entered in a defined state", () => {
     expect(unknown).toEqual([]);
   });
 
-  test("entering any view from any other one wipes the sub-state it declares", () => {
-    for (const target of views(loadApp().window)) {
-      const { window } = loadApp();
-      prepare(window);
-      window.eval('state.view = "settings";');
-      dirty(window);
-      evalWith(window, "setView(testArgs[0])", target);
-      const expected = evalWith(window, "VIEW_ENTRY_DEFAULTS[testArgs[0]]", target);
-      for (const key of Object.keys(expected)) {
-        expect({ view: target, key, value: evalWith(window, "state[testArgs[0]]", key) })
-          .toEqual({ view: target, key, value: expected[key] });
-      }
+  test.each(VIEW_KEYS)("entering %s from another view wipes the sub-state it declares", (target) => {
+    const { window } = loadApp();
+    prepare(window);
+    window.eval('state.view = "settings";');
+    dirty(window);
+    evalWith(window, "setView(testArgs[0])", target);
+    const expected = evalWith(window, "VIEW_ENTRY_DEFAULTS[testArgs[0]]", target);
+    for (const key of Object.keys(expected)) {
+      expect({ view: target, key, value: evalWith(window, "state[testArgs[0]]", key) })
+        .toEqual({ view: target, key, value: expected[key] });
     }
   });
 
-  test("entering any view lands at the top instead of restoring the remembered scroll", () => {
-    for (const target of views(loadApp().window)) {
-      const { window } = loadApp();
-      prepare(window);
-      trackScrolling(window);
-      const origin = target === "settings" ? "overview" : "settings";
-      evalWith(window, "state.view = testArgs[0]; render();", origin);
-      window.eval("state._keepScroll = 480; state._scrollTop = false;");
-      evalWith(window, "setView(testArgs[0])", target);
-      expect({ view: target, top: screenScroll(window) }).toEqual({ view: target, top: 0 });
-    }
+  test.each(VIEW_KEYS)("entering %s lands at the top instead of restoring the remembered scroll", (target) => {
+    const { window } = loadApp();
+    prepare(window);
+    trackScrolling(window);
+    const origin = target === "settings" ? "overview" : "settings";
+    evalWith(window, "state.view = testArgs[0]; render();", origin);
+    window.eval("state._keepScroll = 480; state._scrollTop = false;");
+    evalWith(window, "setView(testArgs[0])", target);
+    expect({ view: target, top: screenScroll(window) }).toEqual({ view: target, top: 0 });
   });
 
   test("the post tab always opens on the letters segment", () => {

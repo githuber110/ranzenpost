@@ -120,7 +120,7 @@ Die Woche je Kind, Vertretungen und Ausfälle markiert, nie weggelassen. Tippe e
 
 Alle vier IServ-Arten: Krankmeldung, Beurlaubung, Abmeldung von Bus, Mittagessen oder Kindergarten und Abmeldung von der Ganztagsbetreuung. Die Regeln deiner Schule gelten: der Stichzeitpunkt für eine Krankmeldung am selben Tag, die Mindestfrist für eine Beurlaubung, die Pflichtfelder und ob einzelne Stunden meldbar sind. Beurlaubungen können Anlagen tragen. Eine Krankmeldung lässt sich als PDF speichern oder drucken, und die Telefonnummern der Schule sind einen Fingertipp entfernt.
 
-Schulen mit der älteren Abwesenheitsseite von IServ funktionieren auch. Abwesenheit mit Anlagen melden, das Änderungsprotokoll lesen, die Liste exportieren und einen Eintrag zurückziehen, alles in der App.
+Schulen mit der älteren Abwesenheitsseite von IServ funktionieren auch, ebenso wenn die Schul-App zwar antwortet, ihre Abwesenheitsseite aber verweigert. Was du vorher über die Schul-App gesendet hast, bleibt in der Liste. Abwesenheit mit Anlagen melden, das Änderungsprotokoll lesen, die Liste exportieren und einen Eintrag zurückziehen, alles in der App.
 
 ### Elternbriefe, Pinnwand und Chat
 
@@ -150,11 +150,11 @@ Konten mit Dateien sehen ihre eigenen Dateien und die Gruppenordner, öffnen Ord
 
 ### Mehrere Schulen
 
-Jede Schule und jedes Konto behält Anmeldung, Kinder, Namen und Stundenzeiten für sich. Briefe und Beiträge laufen in einem Posteingang zusammen, mit einem Schul-Chip an jeder Zeile und einem Filter je Schule. Kinder stehen schulübergreifend nach Vornamen sortiert. Klappt die Anmeldung einer Schule nicht, wird nur sie markiert, die anderen laufen weiter. Eine Schule, die für dein Konto keine Kinder listet, bringt trotzdem Briefe, Beiträge und Chat. Wo kein Kind die Schule vorgibt, etwa bei der Lehrersuche, fragt die App nach der Schule.
+Jede Schule und jedes Konto behält Anmeldung, Kinder, Namen und Stundenzeiten für sich. Briefe und Beiträge laufen in einem Posteingang zusammen, mit einem Schul-Chip an jeder Zeile und einem Filter je Schule. Kinder stehen schulübergreifend nach Vornamen sortiert. Klappt die Anmeldung einer Schule nicht, wird nur sie markiert, die anderen laufen weiter. Eine Schule, die für dein Konto keine Kinder listet, bringt trotzdem Briefe, Beiträge und Chat. Hat so ein Konto in IServ einen eigenen Stundenplan, etwa das Konto einer Schülerin oder einer Schulbegleitung, erscheint es als eigenes Profil mit Stundenplan und Vertretungen. Konten mit Lehrerrolle bekommen dieses Profil nicht. Alles andere, was das Konto sieht, bleibt, wie es ist, nur das Profil selbst hat keine Krankmeldungen, Abwesenheiten und Briefe. Sobald ein Kind verknüpft ist, tritt das Kind an seine Stelle. Wo kein Kind die Schule vorgibt, etwa bei der Lehrersuche, fragt die App nach der Schule.
 
 ### Die Stunden im Kalender deines Handys
 
-Ein Feed je Kind, den deine Kalender-App abonniert: Stunden, Schulferien, Feiertage, markierte Arbeiten, genehmigte Abwesenheiten, eigene Einträge und die Termine der Schule, jeweils abschaltbar. Ein Konto ohne verknüpftes Profil bekommt je Schule einen Feed mit Ferien und Schulterminen. Als Link oder QR-Code. Der Link lässt sich jederzeit erneuern oder löschen.
+Ein Feed je Kind, den deine Kalender-App abonniert: Stunden, Schulferien, Feiertage, markierte Arbeiten, genehmigte Abwesenheiten, eigene Einträge und die Termine der Schule, jeweils abschaltbar. Ein Konto ohne verknüpftes Profil bekommt je Schule einen Feed mit Ferien und Schulterminen und, wenn es einen eigenen Stundenplan hat, zusätzlich einen Feed mit dem Stundenplan. Als Link oder QR-Code. Der Link lässt sich jederzeit erneuern oder löschen.
 
 Der Feed läuft auf einem zweiten Port, 8100, der **standardmäßig aus** ist. Schalte ihn unter **Einstellungen, Apps, Ranzenpost (IServ), Konfiguration, Netzwerk** ein. Wer den Link hat, sieht den Stundenplan dieses Kindes, behandle den Link also wie ein Geheimnis. Der Fernzugriff von Nabu Casa leitet keine App-Ports weiter, unterwegs braucht der Feed also deinen eigenen Fernzugriff oder ein VPN.
 
@@ -234,7 +234,7 @@ blocks:
 
 Die Integration legt ein Gerät pro Schule und eines pro Kind an. Entitäts-IDs tragen den Vornamen, zum Beispiel `sensor.ranzenpost_mia_next_lesson`. Entitäten gibt es nur für die Module, die deine Schule hat.
 
-- **Pro Kind:** Kalender für Stunden, Arbeiten, Abwesenheiten und eigene Einträge. Sensoren für die aktuelle und die nächste Stunde, das Schulende, den nächsten Schultag, die Änderungen heute, die nächste Arbeit, ungelesene Briefe und Beiträge und offene Abwesenheiten. Zwei Binärsensoren, `school_day_today` und `timetable_changed_today`. Ein Ereignis, das bei Vertretung, Ausfall oder Raumwechsel feuert.
+- **Pro Kind:** Kalender für Stunden, Arbeiten, Abwesenheiten und eigene Einträge. Sensoren für die aktuelle und die nächste Stunde, das Schulende, den nächsten Schultag, die Änderungen heute, die nächste Arbeit, ungelesene Briefe und Beiträge und offene Abwesenheiten. Zwei Binärsensoren, `school_day_today` und `timetable_changed_today`. Ein Ereignis, das bei Vertretung, Ausfall oder Raumwechsel feuert. Ein Konto mit eigenem Stundenplan und ohne verknüpftes Kind bekommt all das außer Briefen, Beiträgen und Abwesenheiten.
 - **Pro Schule:** Kalender für Ferien und Schultermine. Sensoren für die nächsten Ferien, den nächsten freien Tag, den nächsten Elternsprechtag, ungelesene Briefe, Beiträge und E-Mails, offene Aufgaben, News, ungelesene Forenbeiträge, Texte und die Verbindung. Offene To-dos, Druckaufträge, Kurswahlen, Videoräume und Umfragen, wenn deine Schule sie anbietet.
 
 Wähle im Automationseditor das Gerät eines Kindes für Auslöser wie **Stundenplan geändert**, **Stunde fällt aus** oder **Neuer Elternbrief** und für Bedingungen wie **Ist ein Schultag**. Ganz ohne YAML. Die Integration fragt die App alle 60 Sekunden und spricht nie selbst mit IServ.

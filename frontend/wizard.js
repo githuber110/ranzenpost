@@ -526,6 +526,10 @@
       return "wizard.child.none.text";
     }
 
+    function ownProfileOnly() {
+      return children.list.length > 0 && children.list.every((child) => child.own_profile === true);
+    }
+
     function childlessTitleKey() {
       return childlessTextKey() === "wizard.child.none.text" ? "wizard.child.none.title" : "wizard.child.none.modulesTitle";
     }
@@ -726,7 +730,7 @@
             failed ? "wizard.child.failed.title" : empty ? childlessTitleKey() : "wizard.child.title"
           ),
           body: childBody,
-          hint: without ? "" : label("wizard.child.text"),
+          hint: without ? "" : label(ownProfileOnly() ? "wizard.child.own.text" : "wizard.child.text"),
           block: () => {
             if (without || children.status !== "ready") return "";
             return children.picked ? "" : need("wizard.child.title");

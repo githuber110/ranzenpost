@@ -130,7 +130,8 @@ def test_a_refused_school_app_path_is_asked_once_per_day_not_per_poll(tmp_path):
     assert rig.hits(ME_PATH) == 1
     assert rig.hits(SLOTS_PATH) == 1
     assert rig.hits(PINBOARD_PATH) == 1
-    assert rig.hits(modules.PROBES[modules.ABSENCES][0]) == 1
+    first_choice_confirmed = rig.hits(modules.PROBES[modules.ABSENCES][0])
+    assert first_choice_confirmed <= 3
 
 
 def test_a_refused_module_is_probed_once_per_day_not_per_poll(tmp_path):

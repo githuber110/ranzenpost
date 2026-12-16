@@ -47,8 +47,8 @@ from .iserv.older_absence_form import export_path
 from .iserv.older_absences import OlderAbsenceShapeError, filter_query, merged_rows, parse_older_absences
 from .iserv.sick_note_pdf import render_sick_note_pdf, sick_note_pdf_filename, sick_note_title
 from .mapping import LESSON_MINUTES as LESSON_LENGTH, configured_time, shift_time
-from .older_absence_actions import LOCKED_KEY as OLDER_LOCKED_KEY, OlderAbsenceActions
-from .store import edit_slot
+from .older_absence_actions import ENTRY_PREFIX as OLDER_PREFIX, LOCKED_KEY as OLDER_LOCKED_KEY, OlderAbsenceActions
+from .store import edit_slot, linked_children
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,7 @@ SENT_STATUSES = (200, 201, 204)
 SEND_SENDING = "sending"
 SEND_SENT = "sent"
 SEND_UNCLEAR = "unclear"
+SOURCE_MOVED_KEY = "api.absence.sourceMoved"
 ABSENCE_SENT_KEYS = {
     KIND_SICK: "api.absence.sent.sick",
     KIND_LEAVE: "api.absence.sent.leave",
@@ -157,6 +158,20 @@ def attach_older_rows(rows, children):
             identifier = "%s:%d" % (identifier, used[identifier])
         entries.append(older_entry(row, matches[0], identifier))
     return entries, withheld
+
+
+def attach_school_app_entries(entries, names, children):
+    known = [(str(child.get("child_id") or ""), name_words(child.get("name"))) for child in children or []]
+    attached = []
+    for entry in entries:
+        student_id = str(entry.get("student_id") or "")
+        words = name_words(entry.get("student_name") or names.get(student_id))
+        matches = [child_id for child_id, child_words in known if child_id and words and child_words == words]
+        if len(matches) > 1 and student_id in matches:
+            matches = [student_id]
+        if len(matches) == 1:
+            attached.append(dict(entry, student_id=matches[0]))
+    return attached, len(entries) - len(attached)
 
 
 def _absence_failure(response, status_key="api.absence.upstream.statusSubmit"):
@@ -248,11 +263,17 @@ class AbsenceService:
     def older_source(self):
         return modules.older_absences(modules.registry_of(self.connection))
 
+    def school_app_answers(self):
+        return modules.school_app_absences(modules.registry_of(self.connection))
+
+    def _only_older_page(self):
+        return self.older_source() and not self.school_app_answers()
+
     def _known_children(self):
-        stored = [child for child in self.connection.stored_children() if child.get("name")]
+        stored = [child for child in linked_children(self.connection.stored_children()) if child.get("name")]
         if stored:
             return stored
-        return [child for child in self.connection.children() or [] if isinstance(child, dict) and child.get("name")]
+        return [child for child in linked_children(self.connection.children()) if isinstance(child, dict) and child.get("name")]
 
     def _older_filtered(self, client, html, listed):
         pairs = filter_query(html, modules.OLDER_ABSENCE_PATH, date.today())
@@ -278,6 +299,36 @@ class AbsenceService:
     def owned_rows(self, rows):
         return attach_older_rows(rows, self._known_children())[0]
 
+    def _entries_sent_before(self):
+        names = self._remembered_names()
+        entries = self._school_app_entries(names) if self.school_app_answers() else None
+        if entries is None:
+            entries = merge_absence_history([], self.connection.store.load_absence_history())
+        return attach_school_app_entries(entries, names, self._known_children() if entries else [])
+
+    def _remembered_names(self):
+        history = self.connection.store.load_absence_history()
+        return {
+            str(record.get("student_id")): record["student_name"]
+            for record in history.values()
+            if isinstance(record, dict) and record.get("student_name")
+        }
+
+    def _school_app_entries(self, names):
+        dsa = self.connection._dsa()
+        try:
+            students = dsa.sick_note_children_or_raise()
+            settings = dsa.school_settings_or_raise()
+        except (DataError, RequestException) as error:
+            logger.info("school#%s earlier school app absences not read: %s", self.connection.id, failure_cause(error))
+            return None
+        names.update({str(student.get("id")): student.get("name") for student in students or [] if student.get("name")})
+        return self._absence_entries(dsa, deregister_options(settings), settings, students)
+
+    def _source_moved(self):
+        logger.info("school#%s absence report held back: the absences source changed", self.connection.id)
+        return messages.result(False, SOURCE_MOVED_KEY, moved=True)
+
     def older_overview(self):
         client = self.connection._session()
         listed, page = self.older_list(client)
@@ -287,6 +338,9 @@ class AbsenceService:
         if withheld:
             logger.info("school#%s older absence page: %d entries not matched to a profile", self.connection.id, withheld)
         entries.extend(self.older_actions.pending_entries(entries, older_entry))
+        sent_before, unmatched = self._entries_sent_before()
+        entries.extend(sent_before)
+        withheld += unmatched
         entries.sort(key=lambda entry: entry.get("from_date") or "", reverse=True)
         config = self.connection.store.load_config()
         return {
@@ -294,7 +348,7 @@ class AbsenceService:
             "export": bool(export_path(getattr(page, "text", "") or "", str(getattr(page, "url", "") or ""))),
             "children": [
                 {"id": str(child.get("child_id")), "name": child.get("name") or ""}
-                for child in (children or self.connection.stored_children())
+                for child in (children or linked_children(self.connection.stored_children()))
                 if child.get("child_id")
             ],
             "types": [],
@@ -327,12 +381,12 @@ class AbsenceService:
             "rules": absence_rules(settings),
             "day_options": sick_day_options(),
             "leave_min_days": _min_days(settings),
-            "entries": self._absence_entries(dsa, targets, settings),
+            "entries": self._absence_entries(dsa, targets, settings, children),
             "phones": config.get("phones", []),
             "sick_note_term": str(settings.get("sickNotes_replaceTerm") or "").strip(),
         }
 
-    def _absence_entries(self, dsa, targets, settings):
+    def _absence_entries(self, dsa, targets, settings, students=()):
         entries = [
             normalize_sick_note(item)
             for item in dsa.sick_notes(since=(date.today() - timedelta(days=30)).isoformat())
@@ -355,7 +409,9 @@ class AbsenceService:
         for entry in entries:
             for attachment in entry.get("attachments") or []:
                 attachment["url"] = absence_attachment_url(attachment.get("file"), self.connection.id)
-        self._update_absence_history(entries)
+        names = self._remembered_names()
+        names.update({str(student.get("id")): student.get("name") for student in students or [] if student.get("name")})
+        self._update_absence_history([dict(entry, student_name=names.get(str(entry.get("student_id")), "")) for entry in entries])
         merged = merge_absence_history(entries, self.connection.store.load_absence_history())
         merged.sort(key=lambda entry: entry.get("from_date") or "", reverse=True)
         return merged
@@ -446,9 +502,12 @@ class AbsenceService:
         return self.older_actions.attach(entry_id, upload)
 
     def report_absence(self, payload, attachments=None):
+        kind = payload.get("type")
+        self.connection._session()
+        if self.older_source() != (kind == OLDER_KIND) and (kind == OLDER_KIND or kind in ABSENCE_SENT_KEYS):
+            return self._source_moved()
         if self.older_source():
             return self.older_actions.report(payload, attachments)
-        kind = payload.get("type")
         dsa = self.connection._dsa()
         periods = dsa.lesson_slots() if kind == KIND_SICK else None
         try:
@@ -484,6 +543,9 @@ class AbsenceService:
             self._drop_send(request_id)
             logger.info("school#%s absence report held back: the school already lists the same kind, profile and days", self.connection.id)
             return messages.result(False, ALREADY_SENT_KEY, already_sent=True)
+        if self.older_source():
+            self._drop_send(request_id)
+            return self._source_moved()
         try:
             response = dsa.send_request(request)
         except RequestException as error:
@@ -545,7 +607,8 @@ class AbsenceService:
         return sum(1 for row in rows if _entry_key(kind, target, row) == key)
 
     def delete_absence(self, payload):
-        if self.older_source():
+        self.connection._session()
+        if self._only_older_page() or (self.older_source() and str(payload.get("id") or "").startswith(OLDER_PREFIX)):
             return self.older_actions.withdraw(payload.get("id"))
         kind = payload.get("type")
         if kind == KIND_SICK:
@@ -595,7 +658,7 @@ class AbsenceService:
         return messages.result(True, "api.absence.withdrawn")
 
     def sick_note_pdf(self, sick_note_id):
-        if self.older_source():
+        if self._only_older_page():
             raise SickNoteNotFoundError("the older absence page has no sick note document")
         try:
             wanted_id = int(str(sick_note_id).strip())

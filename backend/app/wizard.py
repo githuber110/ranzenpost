@@ -3,8 +3,9 @@ import secrets as secrets_module
 import time
 
 from . import lockout, messages, signin_pause
+from .own_profile import drop_from_config
 from .signin_pause import MAX_ATTEMPTS, PAUSES, WAIT_OUT_OUTCOMES
-from .store import DEFAULT_WIZARD, LOGIN_HOLD, LOGIN_REVISION_KEY, edit, host_of
+from .store import DEFAULT_WIZARD, LOGIN_HOLD, LOGIN_REVISION_KEY, edit, host_of, is_own_profile, transaction
 from .validate import is_valid_code, normalize_school_url
 
 TOKEN_NAME = "ISERV-Connector"
@@ -610,7 +611,8 @@ class Wizard:
         if entry is None:
             return
         children = [dict(child) for child in entry.get("children", []) if child.get("child_id") != child_id]
-        item = {"child_id": child_id}
+        known = next((child for child in entry.get("children", []) if child.get("child_id") == child_id), None)
+        item = dict(known) if is_own_profile(known) else {"child_id": child_id}
         if name:
             item["name"] = name
         if class_name:
@@ -772,8 +774,20 @@ class Wizard:
             fields.update(children=[], course_filters={}, timetable_source="", timetable_choice="", timetable_both=False)
         self.store.update_connection(entry["id"], **fields)
 
+    def _forget_own_profile(self, entry):
+        scoped = getattr(self.store, "connection_store", None)
+        forget = getattr(self.store, "forget_own_profile", None)
+        if not callable(scoped) or not callable(forget):
+            return
+        with transaction(self.store):
+            forget(entry["id"])
+            scoped(entry["id"]).edit_config(drop_from_config)
+
     def _forget_children(self, state):
         entry = self._entry(state)
+        if entry is not None:
+            self._forget_own_profile(entry)
+            entry = self._entry(state)
         if entry is not None and (entry.get("children") or entry.get("course_filters") or entry.get("timetable_source") or entry.get("timetable_choice") or entry.get("timetable_both")):
             self.store.update_connection(entry["id"], children=[], course_filters={}, timetable_source="", timetable_choice="", timetable_both=False)
 

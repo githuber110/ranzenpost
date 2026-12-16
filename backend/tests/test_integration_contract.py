@@ -81,7 +81,7 @@ def test_the_contract_lists_the_query_parameters_the_routes_read():
     document = contract()
 
     assert document["routes"]["/api/integration/state"]["query"] == ["child"]
-    assert document["routes"]["/api/integration/events"]["query"] == ["child", "kind", "start", "end", "school", "purpose"]
+    assert document["routes"]["/api/integration/events"]["query"] == ["child", "kind", "start", "end", "school", "purpose", "accounts"]
     assert document["routes"]["/api/integration/school"]["query"] == ["id"]
     assert document["routes"]["/api/integration/feed"]["query"] == ["id", "webhook"]
     assert document["routes"]["/api/integration/feeds"]["method"] == "POST"

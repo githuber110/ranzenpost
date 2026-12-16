@@ -9,7 +9,7 @@ from .module_catalogue import slug_of
 from .pageshape import code_text, label_shape, visible_text
 from .pathpattern import path_only, placeholders
 from .scriptscan import EXPR
-from .vocabulary import known_header_word
+from .vocabulary import FORM_LIST_LABELS, FORM_STATUS_WORDS, known_header_word
 
 ROOT = "/iserv/"
 META_REFRESH_TARGET = re.compile(r"url\s*=\s*['\"]?([^'\";\s]+)", re.IGNORECASE)
@@ -18,8 +18,8 @@ SCRIPT_REDIRECT = re.compile(
 )
 ModuleRule = namedtuple(
     "ModuleRule",
-    "routes details depth free_after first_free never max_ids forms scripts apis join rows media frames widgets",
-    defaults=(frozenset(), False, 1, frozenset(), False, frozenset(), None, frozenset(), 0, False, False, False, False, False, False),
+    "routes details depth free_after first_free never max_ids forms scripts apis join rows media frames widgets lists cards",
+    defaults=(frozenset(), False, 1, frozenset(), False, frozenset(), None, frozenset(), 0) + (False,) * 8,
 )
 
 
@@ -77,10 +77,13 @@ RULES = {
     "infodisplay": ModuleRule(routes=_words("show view display fullscreen"), details=True, media=True, widgets=True),
     "methodenguide": ModuleRule(media=True, frames=True),
     "althaus-fm": ModuleRule(
-        routes=_words(DETAIL_ROUTES + " request participate"), details=True, depth=2,
-        never=_words("submit send delete export download"), max_ids=1, scripts=16, apis=True,
+        never=_words("participate participation fill start add new create answer answers submit send delete edit export download print pdf show view detail details"),
+        lists=True, cards=True,
     ),
 }
+COUNTER = re.compile(r"\s*\(?\d{1,4}\)?$")
+LIST_PATHS = frozenset({"request", "requests"})
+LIST_WORD = re.compile(r"^[a-z]{2,24}(?:-[a-z]{2,24}){0,2}$")
 APP_API_WORDS = _words(
     "lists list tasks todos boards rooms polls jobs printers credit balance slides screens displays contacts choices "
     "selections elections courses items entries tags folders settings overview"
@@ -154,6 +157,66 @@ def free_part(rule, previous, position, part):
     if previous in rule.free_after:
         return True
     return position == 0 and rule.first_free and bool(ID_LIKE.match(decoded))
+
+
+def list_beside(path, page_path, prefix, rule, text=""):
+    base = str(page_path or "").rstrip("/") + "/"
+    if rule is None or prefix_rest(base, prefix) is None or not path.startswith(base):
+        return False
+    name = path[len(base):].rstrip("/")
+    if not LIST_WORD.match(name) or never_hit(rule, name):
+        return False
+    return name in LIST_PATHS or COUNTER.sub("", " ".join(str(text).split())).casefold().translate(UMLAUTS) in FORM_LIST_LABELS
+
+
+def closed_page(path, prefix):
+    rule = rule_for(prefix)
+    return rule is not None and rule.lists and ("?" in path or not entry_page(path, prefix, rule))
+
+
+def closed_script(path):
+    return "/static/" not in path or "?" in path or not path.casefold().endswith(".js")
+
+
+WORDED_TAGS = ("title", "label", "legend", "button", "option")
+NAMING_ATTRIBUTES = ("id", "name", "for", "form", "class")
+KEPT_PARENTS = ("script", "style")
+
+
+def without_wording(html):
+    soup = BeautifulSoup(html or "", "html.parser")
+    for text in soup.find_all(string=True):
+        if text.parent.name not in KEPT_PARENTS and text.find_parent("thead") is None:
+            text.replace_with("")
+    for node in soup.find_all(True):
+        if node.name in WORDED_TAGS:
+            node.clear()
+        if node.name in ("option", "input", "button"):
+            del node["value"]
+        for name in NAMING_ATTRIBUTES:
+            value = node.get(name)
+            if isinstance(value, list):
+                node[name] = [DIGITS.sub("n", part) for part in value]
+            elif value:
+                node[name] = DIGITS.sub("n", str(value))
+    return str(soup)
+
+
+class WordlessAnswer:
+    def __init__(self, answer):
+        self._answer = answer
+        self.text = without_wording(getattr(answer, "text", "") or "")
+
+    def __getattr__(self, name):
+        return getattr(self._answer, name)
+
+
+def entry_page(path, prefix, rule):
+    rest = prefix_rest(path.rstrip("/") + "/", prefix)
+    if rest is None:
+        return False
+    parts = [part for part in rest.split("/") if part]
+    return len(parts) <= 1 and all(LIST_WORD.match(part) and not never_hit(rule, part) for part in parts)
 
 
 def free_shape(path, prefix, rule):
@@ -565,6 +628,69 @@ def frame_line(answer):
     options = headers.get("X-Frame-Options") or headers.get("x-frame-options")
     policy = headers.get("Content-Security-Policy") or headers.get("content-security-policy")
     return "- Framing: x-frame-options %s, frame-ancestors %s" % (_frame_option(options), _frame_ancestors(policy))
+
+
+DIGITS = re.compile(r"\d+")
+CARD_CLASS = "card"
+BADGE_PARTS = frozenset({"badge", "label", "tag", "status", "state"})
+MAX_CARDS = 8
+MAX_CARD_BADGES = 4
+MAX_CARD_KEYS = 8
+UMLAUTS = str.maketrans({"\u00e4": "ae", "\u00f6": "oe", "\u00fc": "ue", "\u00df": "ss"})
+TEXT_WORD = re.compile(r"[a-z]+")
+TEXT_DATE = re.compile(r"\b\d{1,2}\.\s?\d{1,2}\.(?:\s?\d{2,4})?|\b\d{4}-\d{2}-\d{2}\b")
+
+
+def _class_parts(node):
+    return {part.casefold() for name in _classes(node) for part in re.split(r"[-_]", name) if part}
+
+
+def _status_text(node):
+    words = TEXT_WORD.findall(" ".join(node.get_text(" ").split()).casefold().translate(UMLAUTS))
+    return " ".join(word if word in FORM_STATUS_WORDS else valueshape.WORD_MARK for word in words[:4]) or "-"
+
+
+def _class_label(node):
+    return ".".join([node.name] + [DIGITS.sub("<n>", code_text(placeholders(name))) for name in _classes(node)[:3]])
+
+
+def _unique(values):
+    return list(dict.fromkeys(value for value in values if value))
+
+
+def _card_data_kinds(node):
+    found = []
+    for item in [node] + node.find_all(True):
+        if item.name == "time":
+            found.append("time datetime" if item.get("datetime") else "time")
+        for name, value in item.attrs.items():
+            if name.startswith("data-"):
+                kind = "date" if TEXT_DATE.search(str(value)) else "number" if str(value).strip().isdigit() else "text"
+                found.append("%s(%s)" % (DIGITS.sub("<n>", code_text(placeholders(name))), kind))
+    return _unique(found)
+
+
+def card_lines(html, page_url, link_shape):
+    soup = BeautifulSoup(html or "", "html.parser")
+    marked = [node for node in soup.find_all(True) if CARD_CLASS in {name.casefold() for name in _classes(node)} and not _in_navigation(node)]
+    known = {id(node) for node in marked}
+    cards = [node for node in marked if not any(id(parent) in known for parent in node.parents)]
+    lines = ["- Cards: %d" % len(cards)]
+    for number, card in enumerate(cards[:MAX_CARDS], 1):
+        nodes = card.find_all(True)
+        badges = _unique("%s '%s'" % (_class_label(node), _status_text(node)) for node in nodes if _class_parts(node) & BADGE_PARTS)
+        paths = [_same_host_path(node.get("href"), page_url) for node in nodes if node.name == "a" and node.get("href")]
+        links = _unique(link_shape(path) for path in paths if path)
+        text = " ".join(card.get_text(" ").split())
+        lines.append("- Card %d %s: headings %s; badges %s; links %s; data %s; text %d chars, dates %d" % (
+            number, _class_label(card),
+            ", ".join(_unique(_class_label(node) for node in nodes if node.name in HEADING_TAGS or set(_classes(node)) & set(HEADING_CLASSES))) or "-",
+            " | ".join(badges[:MAX_CARD_BADGES]) or "-", " | ".join(links[:MAX_NOTICE_LINKS]) or "-",
+            ", ".join(_card_data_kinds(card)[:MAX_CARD_KEYS]) or "-", len(text), len(TEXT_DATE.findall(text)),
+        ))
+    if len(cards) > MAX_CARDS:
+        lines.append("- Cards skipped: %d beyond the limit of %d" % (len(cards) - MAX_CARDS, MAX_CARDS))
+    return lines
 
 
 def _in_navigation(node):

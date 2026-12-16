@@ -210,6 +210,11 @@ def current():
     return BOOK
 
 
+def short_label(value):
+    book = BOOK
+    return hashlib.sha256((book.salt + "\nlabel\n" + str(value)).encode("utf-8")).hexdigest()[:8] if book is not None else "hidden"
+
+
 def scrub(text):
     book = BOOK
     return book.scrub(text) if book is not None else str(text or "")

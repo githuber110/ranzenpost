@@ -105,8 +105,8 @@ for (const viewport of VIEWPORTS) {
 
         await expect(page.locator(".viewer-overlay iframe")).toHaveCount(0);
         const column = page.locator(".pdfv-column");
-        await expect(column).toBeVisible();
         await page.waitForSelector(".pdfv-page", { timeout: 10000 });
+        await expect(column).toBeVisible();
         const pages = await page.locator(".pdfv-page").count();
         expect(pages, `${viewport.name}/${lang.key}: both pages must exist, not just page one`).toBe(2);
 

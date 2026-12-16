@@ -538,6 +538,16 @@ def test_a_missing_plans_module_shows_only_its_answer():
     assert not any(line.startswith("- Plan links") for line in lines)
 
 
+def test_a_plans_module_that_lives_at_its_overview_is_read_there():
+    answers = calendar_answers()
+    answers[PLANS + "overview"] = html_answer('<html><body><a href="/iserv/plan/show/Lehrer">Lehrer</a></body></html>')
+    client, _ = recording_client(answers)
+    lines = reportcrawl.account_api_lines(diagnostics.ReportFetcher(client), TODAY)
+    assert any(line.startswith("- Page: /iserv/plan/overview -> 200") for line in lines)
+    assert any(line.startswith("- Plan links: 1") for line in lines)
+
+
+
 SCREEN = (
     '<html><title>Vertretungsplan Schüler</title><body><main><div class="info" data-default-height="1080">'
     '<div class="grid-stack">'

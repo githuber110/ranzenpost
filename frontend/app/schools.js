@@ -283,9 +283,9 @@ function setMessengerSchoolFilter(id) {
   rerender();
 }
 
-function childPills(activeId, onSelect) {
+function childPills(activeId, onSelect, children = state.children) {
   const bar = el("div", { class: "chipbar child-pills" });
-  for (const child of state.children) {
+  for (const child of children) {
     bar.append(el("button", {
       class: "chip",
       type: "button",
@@ -319,6 +319,18 @@ function closeSchoolPage() {
   showSettingsChange();
 }
 
+function isOwnProfile(child) {
+  return !!child && child.own_profile === true;
+}
+
+function linkedChildren() {
+  return state.children.filter((child) => !isOwnProfile(child));
+}
+
+function ownProfileSchool(id) {
+  return state.children.some((child) => isOwnProfile(child) && schoolOfChild(child) === id);
+}
+
 function schoolChildrenCount(id) {
   const listed = state.children.filter((child) => schoolOfChild(child) === id);
   if (listed.length) return listed.length;
@@ -331,6 +343,7 @@ function schoolChildrenValue(id) {
   if (listState === "unreadable") return el("span", { class: "val warn" }, t("schools.children.unreadable"));
   const listed = state.children.some((child) => schoolOfChild(child) === id);
   if (listState === "refused" && !listed) return el("span", { class: "val" }, t("schools.children.refused"));
+  if (ownProfileSchool(id)) return el("span", { class: "val" }, t("schools.children.own"));
   const count = schoolChildrenCount(id);
   if (!count && listState === "listed") return el("span", { class: "val" }, t("schools.children.none"));
   return el("span", { class: "val" }, tCount("schools.children", count));

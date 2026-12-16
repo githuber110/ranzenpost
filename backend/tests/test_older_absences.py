@@ -220,7 +220,7 @@ def test_an_older_page_without_the_list_does_not_count_as_provider():
 
 def test_an_unreachable_school_app_keeps_the_earlier_older_provider():
     def refusing(path, params=None):
-        if path.startswith(modules.DSA_API):
+        if path.startswith(modules.DSA_API) or path == modules.SCHOOL_APP_ABSENCE_PAGE_PATH:
             return Response(403, SCHOOL + path)
         return Response(200, SCHOOL + path, GERMAN_PAGE if path == modules.OLDER_ABSENCE_PATH else "")
 
@@ -263,8 +263,10 @@ def test_reporting_and_withdrawing_use_the_older_page_without_calling_the_school
     connection._login()
     for client in clients:
         client.calls.clear()
+    held = service.report_absence(connection.id, {"type": "sick", "student_id": "c-mia"})
+    assert held["ok"] is False and held["moved"] is True
     with pytest.raises(DataError):
-        service.report_absence(connection.id, {"type": "sick", "student_id": "c-mia"})
+        service.report_absence(connection.id, {"type": "absence", "student_id": "c-mia"})
     withdrawn = service.delete_absence(connection.id, {"type": "sick", "id": "1"})
     assert withdrawn["ok"] is False and withdrawn["message_key"] == LOCKED_KEY
     reads = [path for client in clients for path in client.calls]
@@ -289,7 +291,7 @@ def test_the_child_list_skips_the_school_app_while_the_older_page_serves_absence
 
 def test_the_report_names_the_older_page_as_the_absences_source():
     registry = modules.detect(START_PAGE, lambda path, params=None: Response(
-        403 if path.startswith(modules.DSA_API) else 200, SCHOOL + path, GERMAN_PAGE if path == modules.OLDER_ABSENCE_PATH else ""
+        403 if path.startswith((modules.DSA_API, modules.SCHOOL_APP_ABSENCE_PAGE_PATH)) else 200, SCHOOL + path, GERMAN_PAGE if path == modules.OLDER_ABSENCE_PATH else ""
     ), None)
     rows = {row["slug"]: row for row in diagnostics.module_rows(modules.normalize(registry))}
     assert rows["absence"]["status"] == diagnostics.STATUS_MISSING
@@ -365,7 +367,7 @@ def test_older_entries_reach_the_profile_snapshot_that_feeds_home_assistant():
 
 def test_a_failed_read_of_the_older_page_keeps_the_earlier_provider():
     def refusing(path, params=None):
-        if path.startswith(modules.DSA_API):
+        if path.startswith(modules.DSA_API) or path == modules.SCHOOL_APP_ABSENCE_PAGE_PATH:
             return Response(403, SCHOOL + path)
         return Response(200, SCHOOL + path, GERMAN_PAGE if path == modules.OLDER_ABSENCE_PATH else "")
 
@@ -435,6 +437,9 @@ class OlderSchool(School):
 
     def get(self, url, params=None, timeout=None, **kwargs):
         path = url[len(REFUSAL_BASE):]
+        if path == modules.SCHOOL_APP_ABSENCE_PAGE_PATH:
+            self.hits[path] += 1
+            return Answer(403, url, "")
         if path.startswith(modules.OLDER_ABSENCE_PATH):
             self.hits[path.split("?", 1)[0] + ("?" if "?" in path else "")] += 1
             return Answer(200, url, FILTERED_PAGE if "?" in path else GERMAN_PAGE)
@@ -451,6 +456,8 @@ def test_each_poll_reads_the_older_page_twice_and_the_refused_school_app_once_a_
     connection = service.known_connection(entry["id"])
     connection.clock = lambda: now[0]
     connection.check_connection()
+    now[0] += 25 * 3600
+    school.hits.clear()
     plain = school.hits[modules.OLDER_ABSENCE_PATH]
     for poll in range(1, 11):
         now[0] += 30 * 60
@@ -462,6 +469,7 @@ def test_each_poll_reads_the_older_page_twice_and_the_refused_school_app_once_a_
     absence_paths = [path for path in school.hits if path.startswith(modules.DSA_API + "/sickNotes") or "requestToSchools" in path or "user-requests" in path]
     assert absence_paths == [modules.PROBES[modules.ABSENCES][0]]
     assert school.hits[modules.PROBES[modules.ABSENCES][0]] == 1
+    assert school.hits[modules.SCHOOL_APP_ABSENCE_PAGE_PATH] == 0
 
 
 def test_a_profile_without_a_matched_row_keeps_its_earlier_absences_while_rows_are_withheld():

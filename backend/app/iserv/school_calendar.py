@@ -25,6 +25,8 @@ PLUGIN_NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 PLUGIN_KEY = "plugin"
 APPOINTMENTS_PATH = re.compile(r"^/iserv/calendar/api/calendar-appointments/?$")
 APPOINTMENTS_KEY = "cal"
+SHARED_SOURCE_TYPE = "cal"
+SHARED_PLUGINS = frozenset({"holiday"})
 CALENDAR_ID = re.compile(r"^/[A-Za-z0-9._+-]{1,80}/[A-Za-z0-9._-]{1,40}/?$")
 WRITING_SEGMENTS = frozenset({"delete", "remove", "edit", "update", "create", "new", "action", "actions", "upload", "save"})
 WINDOW_KEYS = frozenset({"start", "end"})
@@ -111,10 +113,15 @@ def feed_request(url, first, last):
     return parts.path, query + list(events_params(first, last).items())
 
 
-def source_events(payload, source):
+def source_is_shared(source, params):
+    return source["type"] == SHARED_SOURCE_TYPE or dict(params).get(PLUGIN_KEY) in SHARED_PLUGINS
+
+
+def source_events(payload, source, shared=False):
     events = parse_events(payload)
     for event in events:
         event["source"] = source["id"]
+        event["shared"] = shared
         if not event["calendar"]:
             event["calendar"] = source["label"]
     return events
@@ -228,7 +235,13 @@ def read_multi(client, first, last, server_failure):
     response = client.fetch(CALENDAR_EVENTS_PATH, params=events_params(first, last))
     payload = _checked(response, CALENDAR_EVENTS_PATH, server_failure)
     try:
-        return parse_events(payload)
+        events = parse_events(payload)
+        if not isinstance(payload, dict) or isinstance(payload.get("events"), list):
+            return events
+        return merge_events(
+            source_events(listed, {"id": calendar_id, "label": ""}, bool(CALENDAR_ID.match(calendar_id)))
+            for calendar_id, listed in payload.items()
+        )
     except (ValueError, TypeError, CalendarShapeError) as error:
         raise DataError("school calendar answered no readable events", detail={"path": CALENDAR_EVENTS_PATH}) from error
 
@@ -250,7 +263,7 @@ def _read_source(client, source, request, server_failure):
     path, params = request
     payload = _checked(client.fetch(path, params=params), path, server_failure)
     try:
-        return source_events(payload, source)
+        return source_events(payload, source, source_is_shared(source, params))
     except (ValueError, TypeError, CalendarShapeError) as error:
         raise DataError("calendar source answered no readable events", detail={"path": path}) from error
 

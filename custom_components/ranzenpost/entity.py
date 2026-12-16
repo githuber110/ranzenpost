@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
@@ -7,10 +9,11 @@ from homeassistant.util import slugify
 from .api import Child, Info, SchoolInfo, State
 from .const import BRAND, DOMAIN
 from .coordinator import RanzenpostCoordinator
-from .devices import child_identifier, school_identifier
+from .devices import VIA_DEVICE_ID, child_identifier, device_id_of, school_identifier
 
 MODEL_SCHOOL = "IServ school server"
 MODEL_CHILD = "IServ account"
+OWN_PROFILE_SLUG = "own"
 PANEL_SCHEME = "homeassistant:/"
 
 
@@ -24,17 +27,20 @@ def school_slug(school: SchoolInfo | None) -> str:
 
 def first_name_is_shared(info: Info, child: Child) -> bool:
     wanted = slugify(child.first_name)
-    return any(
-        other.key != child.key and other.school_id != child.school_id and slugify(other.first_name) == wanted
-        for other in info.children
-    )
+    others = [other for other in info.children if other.key != child.key and slugify(other.first_name) == wanted]
+    if child.own_profile:
+        return bool(others)
+    return any(not other.own_profile and other.school_id != child.school_id for other in others)
 
 
 def child_slug(info: Info, child: Child) -> str:
     name = slugify(child.first_name)
-    if first_name_is_shared(info, child):
-        return f"{name}_{school_slug(info.school_of(child))}"
-    return name
+    if not first_name_is_shared(info, child):
+        return name
+    slug = f"{name}_{school_slug(info.school_of(child))}"
+    if child.own_profile and slug in {child_slug(info, other) for other in info.children if not other.own_profile}:
+        return f"{slug}_{OWN_PROFILE_SLUG}"
+    return slug
 
 
 def child_entity_id(platform: str, info: Info, child: Child, key: str) -> str:
@@ -66,7 +72,13 @@ def school_device_info(entry_id: str, school: SchoolInfo, info: Info) -> DeviceI
     )
 
 
-def child_device_info(entry_id: str, info: Info, child: Child) -> DeviceInfo:
+def school_link(entry_id: str, child: Child, school_device_id: str | None, by_id: bool | None = None) -> dict[str, Any]:
+    if not (VIA_DEVICE_ID if by_id is None else by_id):
+        return {"via_device": school_identifier(entry_id, child.school_id)}
+    return {"via_device_id": school_device_id} if school_device_id else {}
+
+
+def child_device_info(entry_id: str, info: Info, child: Child, school_device_id: str | None = None) -> DeviceInfo:
     school = info.school_of(child)
     shown = f"{child.first_name} ({school.label})" if school and first_name_is_shared(info, child) else child.first_name
     return DeviceInfo(
@@ -74,8 +86,8 @@ def child_device_info(entry_id: str, info: Info, child: Child) -> DeviceInfo:
         name=f"{BRAND} {shown}",
         manufacturer=BRAND,
         model=MODEL_CHILD,
-        via_device=school_identifier(entry_id, child.school_id),
         configuration_url=panel_url(info.ingress_path),
+        **school_link(entry_id, child, school_device_id),
     )
 
 
@@ -116,7 +128,8 @@ class RanzenpostChildEntity(CoordinatorEntity[RanzenpostCoordinator]):
         self.entity_id = child_entity_id(platform, coordinator.data.info, child, key)
         self._attr_translation_key = key
         self._attr_unique_id = child_unique_id(entry_id, child, key)
-        self._attr_device_info = child_device_info(entry_id, coordinator.data.info, child)
+        school_device_id = device_id_of(coordinator.hass, entry_id, school_identifier(entry_id, child.school_id)) if VIA_DEVICE_ID else None
+        self._attr_device_info = child_device_info(entry_id, coordinator.data.info, child, school_device_id)
 
     @property
     def available(self) -> bool:

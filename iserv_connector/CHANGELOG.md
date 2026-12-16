@@ -3,6 +3,37 @@
 Version scheme: `YYMM.N.P`, following Home Assistant. YYMM is year and month, N counts feature releases, P counts
 fixes. Test builds carry a `b` suffix, for example `2609.2.1b0`, and sort below the release.
 
+## 2612.1.0
+
+### New
+
+- An account without a linked child can show its own timetable. If IServ returns lessons for the account itself, it
+  appears as a profile of its own, with timetable and substitutions in the app, the calendar feed, Home Assistant and the
+  card. The profile has no sick notes and no letters. Accounts with a teacher role, or without any role named by IServ,
+  are left out. As soon as IServ lists a linked child for the account, the profile is removed, together with its marked
+  exams, own entries, own cancellations and calendar links.
+
+### Fixed
+
+- Files and group folders load the way IServ's own page loads them. Folders that looked empty now show their content, and
+  a list that cannot be read says so.
+- With several accounts of one school, an event they share appears once. Exams stay with each child. Each calendar
+  subscription keeps all its events.
+- If the Schul-App refuses its absence page for an account, absences go through the older absence page when that one can
+  be read. What was sent through the Schul-App before stays in the list. A change takes effect only after a second check.
+- A form opened before such a change sends nothing and says so.
+- Home Assistant no longer warns about `via_device` and `config_entries`.
+- The sign-in page asks for your own account in words that fit students too.
+- In "Subjects & teachers", the field opened with "Change code" no longer closes while the app is still loading.
+
+### Report
+
+- For the forms module, the report reads only the list of forms, the list of submissions and the list of requests, as
+  structure only. It never opens a form or a submission.
+- The ids of children no longer appear in the report.
+- Every school gets its own share of the report time.
+- The plans module is found at its overview page.
+
 ## 2611.3.1
 
 ### Report

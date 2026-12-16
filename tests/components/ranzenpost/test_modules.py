@@ -10,7 +10,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.ranzenpost.const import CONNECTION_STATES, DOMAIN
 
-from . import CHILD_1, fixture, make_entry, mock_addon
+from . import CHILD_1, find_device, fixture, make_entry, mock_addon
 
 INTEGRATION = pathlib.Path(__file__).resolve().parents[3] / "custom_components" / "ranzenpost"
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
@@ -118,8 +118,8 @@ async def test_the_empty_set_sets_up_with_the_school_device_and_the_connection_s
     ]
     assert hass.states.get("sensor.ranzenpost_school_connection").state == "ok"
     devices = dr.async_get(hass)
-    assert devices.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:a1b2c3d4")}) is not None
-    assert devices.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_1}")}) is None
+    assert find_device(devices, (DOMAIN, f"school:{entry.entry_id}:a1b2c3d4")) is not None
+    assert find_device(devices, (DOMAIN, f"child:{entry.entry_id}:{CHILD_1}")) is None
 
 
 async def test_the_coordinator_survives_a_state_without_the_fields_of_missing_modules(hass, aioclient_mock, frozen_now):

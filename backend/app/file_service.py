@@ -180,12 +180,34 @@ class FileService:
             return wanted
         raise DataError("unknown folder", message_key=UNKNOWN_FOLDER_KEY, detail={"area": root_of(wanted)})
 
+    def _background(self, client, path):
+        def read():
+            answer = client.fetch(path, headers=iserv_files.BACKGROUND_HEADERS)
+            failure = server_failure(answer)
+            if failure is not None:
+                raise failure
+            if int(getattr(answer, "status_code", 0) or 0) != 200:
+                return answer, None
+            return school_lists.checked_answer(answer, path, iserv_files.within_files), True
+
+        answer, usable = masked(path, read)
+        if not usable:
+            logger.info("school#%s file list in the %s area: background list answered %d", self.connection.id, root_of(path), int(getattr(answer, "status_code", 0) or 0))
+            return None
+        return iserv_files.parse_background(getattr(answer, "text", "") or "")
+
     def _read(self, path, client=None):
         client = client or self._client()
         response = masked(path, lambda: school_lists.module_answer(client, path, iserv_files.within_files))
         parsed = iserv_files.parse_listing(getattr(response, "text", "") or "", str(getattr(response, "url", "") or "") or self._school_url() + path)
         if not parsed["framed"]:
             logger.info("school#%s file list in the %s area carries no file table", self.connection.id, root_of(path))
+            raise DataError("file list unreadable", message_key=SHAPE_KEY, detail={"area": root_of(path)})
+        background = self._background(client, path)
+        if background is not None:
+            parsed = dict(parsed, entries=background)
+        elif not parsed["entries"]:
+            logger.info("school#%s file list in the %s area: no background list and no rows on the page", self.connection.id, root_of(path))
             raise DataError("file list unreadable", message_key=SHAPE_KEY, detail={"area": root_of(path)})
         self._remember(parsed["entries"])
         return client, response, parsed
@@ -232,6 +254,9 @@ class FileService:
         found = iserv_files.parse_listing(getattr(answer, "text", "") or "", str(getattr(answer, "url", "") or form["action"]))
         if status != 200 or not found["framed"]:
             logger.info("school#%s file search answered %d without a file table", self.connection.id, status)
+            raise DataError("file search unreadable", message_key=SHAPE_KEY, detail={"area": "search"})
+        if not found["entries"] and not found["rows"]:
+            logger.info("school#%s file search answered a file table without rows", self.connection.id)
             raise DataError("file search unreadable", message_key=SHAPE_KEY, detail={"area": "search"})
         self._remember(found["entries"])
         logger.info("school#%s file search read: %d entries", self.connection.id, len(found["entries"]))

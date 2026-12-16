@@ -1,7 +1,9 @@
+import json
 import re
 
 from bs4 import BeautifulSoup
 
+from .exercises import parse_moment
 from .listing_table import (
     associated_controls,
     cell_moment,
@@ -45,6 +47,8 @@ KIND_FOLDER = "folder"
 KIND_FILE = "file"
 ENTRY_LIMIT = 2000
 CRUMB_SELECTORS = (".breadcrumb", "nav[aria-label*=readcrumb]", ".file-breadcrumb", ".path")
+BACKGROUND_HEADERS = {"X-Requested-With": "XMLHttpRequest", "Accept": "application/json, text/javascript, */*; q=0.01"}
+ISO_MOMENT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 
 
 def within_files(path):
@@ -75,11 +79,11 @@ def _entry_link(row, name_cell):
     return None, "", ""
 
 
-def _is_folder(row, path, type_text):
+def _is_folder(classes, path, type_text):
     lowered = type_text.casefold()
     if lowered and any(word == lowered or word in lowered.split() for word in FOLDER_WORDS):
         return True
-    if any(FOLDER_CLASS.search(name) for name in row_classes(row)):
+    if any(FOLDER_CLASS.search(name) for name in classes):
         return True
     if lowered:
         return False
@@ -90,8 +94,9 @@ def _is_folder(row, path, type_text):
 def parse_entries(soup):
     table = soup.find("table", id=TABLE_ID)
     if table is None:
-        return None, []
+        return None, [], 0
     labels, _mapping, rows = mapped_rows(table, COLUMNS)
+    counted = sum(1 for row, _fields, _extra in rows if row.find_parent("tfoot") is None)
     entries = []
     seen = set()
     for row, fields, extra in rows:
@@ -101,7 +106,7 @@ def parse_entries(soup):
             continue
         seen.add(path)
         type_text = cell_text(fields.get(TYPE), 80)
-        folder = _is_folder(row, path, type_text)
+        folder = _is_folder(row_classes(row), path, type_text)
         entries.append({
             "name": name,
             "kind": KIND_FOLDER if folder else KIND_FILE,
@@ -114,7 +119,90 @@ def parse_entries(soup):
         if len(entries) >= ENTRY_LIMIT:
             break
     entries.sort(key=lambda entry: (entry["kind"] != KIND_FOLDER, entry["name"].casefold()))
-    return labels, entries
+    return labels, entries, counted
+
+
+def _part(value, key):
+    return value.get(key) if isinstance(value, dict) else None
+
+
+def _soup(value):
+    return BeautifulSoup(value, "html.parser") if isinstance(value, str) and ("<" in value or "&" in value) else None
+
+
+def _plain(value, limit, joiner=" "):
+    if not isinstance(value, str):
+        return ""
+    soup = _soup(value)
+    if soup is None:
+        return squeezed(value, limit)
+    if soup.find("button") is not None:
+        return ""
+    return squeezed(soup.get_text(joiner), limit)
+
+
+def _has_button(value):
+    soup = _soup(value)
+    return soup is not None and soup.find("button") is not None
+
+
+def _classes(value):
+    soup = _soup(value)
+    return [] if soup is None else [name for node in soup.find_all(True) for name in (node.get("class") or [])]
+
+
+def _background_entry(item):
+    name_part = _part(item, "name")
+    link = _part(name_part, "link")
+    path = path_of(link).rstrip("/") if isinstance(link, str) else ""
+    name = _plain(_part(name_part, "text"), NAME_LIMIT, "")
+    if not path.startswith(LISTING_ROOT) or not listing_path(path) or not name or name in PARENT_NAMES:
+        return None
+    type_part = _part(item, "type")
+    type_text = _plain(_part(type_part, "display"), 80)
+    lowered = _plain(_part(type_part, "id"), 40).casefold()
+    size = _part(_part(item, "size"), "display")
+    folder = (
+        any(word == lowered for word in FOLDER_WORDS)
+        or _has_button(size)
+        or _is_folder(_classes(_part(name_part, "icon")), path, type_text)
+    )
+    date_part = _part(item, "date")
+    order = _part(date_part, "order")
+    shown = _part(date_part, "display")
+    return {
+        "name": name,
+        "kind": KIND_FOLDER if folder else KIND_FILE,
+        "path": path,
+        "size_text": "" if folder else _plain(size, 40),
+        "type_text": type_text,
+        "modified": order[:16] if isinstance(order, str) and ISO_MOMENT.match(order) else parse_moment(_plain(shown, 80)),
+        "modified_text": _plain(shown, 80),
+    }
+
+
+def parse_background(text):
+    try:
+        payload = json.loads(text or "")
+    except (ValueError, RecursionError):
+        return None
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return None
+    entries = []
+    seen = set()
+    for item in rows:
+        entry = _background_entry(item) if isinstance(item, dict) else None
+        if entry is None or entry["path"] in seen:
+            continue
+        seen.add(entry["path"])
+        entries.append(entry)
+        if len(entries) >= ENTRY_LIMIT:
+            break
+    if rows and not entries:
+        return None
+    entries.sort(key=lambda entry: (entry["kind"] != KIND_FOLDER, entry["name"].casefold()))
+    return entries
 
 
 def _file_input(controls):
@@ -192,12 +280,13 @@ def location(soup):
 
 def parse_listing(html, page_url):
     soup = BeautifulSoup(html or "", "html.parser")
-    labels, entries = parse_entries(soup)
+    labels, entries, counted = parse_entries(soup)
     upload = upload_form(soup, page_url)
     search = search_form(soup, page_url)
     return {
         "framed": labels is not None or upload is not None,
         "entries": entries,
+        "rows": counted,
         "labels": labels or [],
         "upload": upload,
         "search": search,

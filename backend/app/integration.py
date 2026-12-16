@@ -10,6 +10,7 @@ from .iserv.errors import QUIET_SIGN_IN_REASONS, REASON_CODE_STEP_FAILED, REASON
 from .mapping import configured_time
 from .store import (
     INTEGRATION_SCHOOLS_KEY,
+    OWN_PROFILE_KEY,
     children_of_config,
     config_for_child,
     config_for_connection,
@@ -17,6 +18,8 @@ from .store import (
     connection_known,
     connection_of_key,
     edit,
+    is_own_key,
+    is_own_profile,
 )
 from .subscriptions import (
     COMPONENT_ABSENCES,
@@ -29,6 +32,7 @@ from .subscriptions import (
     child_first_name,
     child_name,
     children_of_config,
+    known_child,
 )
 
 TOKEN_BYTES = 32
@@ -390,7 +394,9 @@ def record_poll(store, now_epoch, ok, error="", changes=()):
         state["last_poll_ok"] = bool(ok)
         state["last_error"] = str(error or "")
         kept = [dict(entry, new=False) for entry in state.get("changes") or [] if isinstance(entry, dict)]
-        state["changes"] = (list(changes) + kept)[:MAX_CHANGES]
+        config = store.load_config() if any(is_own_key(entry.get("child_key")) for entry in changes) else {}
+        fresh = [entry for entry in changes if not is_own_key(entry.get("child_key")) or known_child(config, entry["child_key"])]
+        state["changes"] = (fresh + kept)[:MAX_CHANGES]
 
     edit_state(store, change)
 
@@ -606,11 +612,14 @@ def default_event_range(today):
 
 def children_of(config):
     return [
-        {
-            "key": child["key"],
-            "name": str(child.get("name") or ""),
-            "class_name": str(child.get("class_name") or ""),
-        }
+        dict(
+            {
+                "key": child["key"],
+                "name": str(child.get("name") or ""),
+                "class_name": str(child.get("class_name") or ""),
+            },
+            **({OWN_PROFILE_KEY: True} if is_own_profile(child) else {}),
+        )
         for child in children_of_config(config)
     ]
 
@@ -958,6 +967,7 @@ def build_state(store, holiday_calendar, child_key, now_epoch, unknown_lists=Tru
     stamp, source = _last_updated(config, snapshot, child_key)
     first_name = child_first_name(child_name(config, child_key))
     names = _first_names(config)
+    notices = {} if is_own_key(child_key) else state
     unknown = [] if today_known else list(TODAY_FIELDS)
     unknown += [] if next_known else [FIELD_NEXT_LESSON]
     unknown += [] if next_day_known else [FIELD_NEXT_SCHOOL_DAY]
@@ -968,8 +978,8 @@ def build_state(store, holiday_calendar, child_key, now_epoch, unknown_lists=Tru
         "school_end_today": max((item["end"] for item in held_today), default=None),
         "next_school_day": next_day,
         "changes_today": changes_today,
-        "unread_letters": _counted(state, "letters", first_name, names, unknown_lists),
-        "unread_posts": _counted(state, "posts", first_name, names, unknown_lists),
+        "unread_letters": _counted(notices, "letters", first_name, names, unknown_lists),
+        "unread_posts": _counted(notices, "posts", first_name, names, unknown_lists),
         "open_absences": {"count": len(open_absences), "items": open_absences},
         "next_absence": _next_absence(open_absences, today),
         "next_exam": exams[0] if exams else None,
@@ -1013,10 +1023,11 @@ def _serialize_event(event):
         "teacher": event.teacher or "",
         "substitution": bool(event.substitution),
         "moved": event.moved or "",
+        "shared_with": list(event.shared_with),
     }
 
 
-def build_events(store, holiday_calendar, child_key, kind, start, end, now_epoch, school_id="", purpose=PURPOSE_CALENDAR):
+def build_events(store, holiday_calendar, child_key, kind, start, end, now_epoch, school_id="", purpose=PURPOSE_CALENDAR, accounts=()):
     if kind == KIND_OWN_ENTRIES:
         if purpose != PURPOSE_CARD and not own_entries_shared(store, child_key):
             return []
@@ -1028,7 +1039,7 @@ def build_events(store, holiday_calendar, child_key, kind, start, end, now_epoch
         "label": "",
         "color": "",
     }
-    events = feed.gather_events(subscription, store, holiday_calendar, utc_moment(now_epoch), open_without_region=True)
+    events = feed.gather_events(subscription, store, holiday_calendar, utc_moment(now_epoch), open_without_region=True, accounts=accounts if kind == KIND_SCHOOL_EVENTS else ())
     chosen = []
     for event in events:
         first = _event_day(event.start)

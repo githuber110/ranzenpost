@@ -18,6 +18,8 @@ Die Integration legt ein Gerät pro Schule und eines pro Kind an. Entitäts-IDs 
 
 ### Pro Kind
 
+Ein Konto ohne verknüpftes Kind, das in IServ einen eigenen Stundenplan hat, bekommt ein Gerät wie ein Kind, mit den Entitäten für Stunden, Arbeiten, eigene Einträge und Stundenplanänderungen. Für Briefe, Beiträge und Abwesenheiten hat es keine; ungelesene Briefe und Beiträge bleiben am Gerät der Schule. Konten mit Lehrerrolle bekommen dieses Gerät nicht. Wird später ein Kind verknüpft, entfernt die Integration dieses Gerät mit seinen Entitäten und legt die des Kindes an.
+
 | Entität | Was sie enthält | Attribute |
 | --- | --- | --- |
 | `calendar.ranzenpost_mia_lessons` | Stunden, mit Vertretungen und Ausfällen | Die nächste Stunde: `summary`, `start`, `end`, `subject`, `subject_code`, `name`, `kind` |
@@ -47,7 +49,7 @@ Jede Schule bringt ein eigenes Gerät mit. Bei mehreren Schulen kommt der Name d
 | Entität | Was sie enthält | Attribute |
 | --- | --- | --- |
 | `calendar.ranzenpost_school_holidays` | Schulferien und Feiertage | Die nächsten Ferien: `summary`, `start`, `end`, `subject`, `subject_code`, `name`, `kind` |
-| `calendar.ranzenpost_school_school_events` | Termine aus dem Schulkalender, nur wenn die Schule das Kalendermodul anbietet | Der nächste Termin: `summary`, `start`, `end`, `subject`, `subject_code`, `name`, `kind` |
+| `calendar.ranzenpost_school_school_events` | Termine aus dem Schulkalender, nur wenn die Schule das Kalendermodul anbietet. Bei mehreren Konten einer Schule steht ein gemeinsamer Termin nur im Kalender des ersten Kontos, das ihn hat. Ein Konto, dessen Kalender in Home Assistant deaktiviert ist, zählt nicht | Der nächste Termin: `summary`, `start`, `end`, `subject`, `subject_code`, `name`, `kind` |
 | `sensor.ranzenpost_school_next_holiday` | Der Name der nächsten Schulferien | `start`, `end`, `days_until` |
 | `sensor.ranzenpost_school_next_free_day` | Der Name des nächsten freien Tags, Schulferien oder Feiertag | `start`, `end`, `days_until` |
 | `sensor.ranzenpost_school_next_conference` | Das Datum des nächsten Elternsprechtags | `date`, `title`, `details`, `days_until` |

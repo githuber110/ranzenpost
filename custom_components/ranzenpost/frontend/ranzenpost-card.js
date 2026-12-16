@@ -1,6 +1,6 @@
 (() => {
   const CARD_TAG = "ranzenpost-card";
-  const CARD_VERSION = "2611.3.1";
+  const CARD_VERSION = "2612.1.0";
   const VERSION_PATTERN = /^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:b(\d{1,3}))?$/;
   const FINAL_RELEASE = 1e6;
   const EDITOR_TAG = "ranzenpost-card-editor";
@@ -21,6 +21,7 @@
   const KEY_SCHOOL_EVENTS = "school_events";
   const WS_OWN_ENTRIES = `${DOMAIN}/own_entries`;
   const OWN_PREFIX = "own:";
+  const OWN_PROFILE_PREFIX = "own:";
   const KEY_CHANGES = "changes_today";
   const KEY_LETTERS = "unread_letters";
   const KEY_POSTS = "unread_posts";
@@ -1577,6 +1578,10 @@
     return { entryId, schoolId: schoolOfKey(owner), childKey: owner };
   }
 
+  function isOwnKey(childKey) {
+    return String(childKey || "").slice(schoolOfKey(childKey).length + 1).startsWith(OWN_PROFILE_PREFIX);
+  }
+
   function schoolOfKey(childKey) {
     const cut = String(childKey || "").indexOf(":");
     return cut > 0 ? childKey.slice(0, cut) : "";
@@ -1628,6 +1633,7 @@
           deviceId: entry.device_id || "",
           name: label,
           slug: slugify(label),
+          own: isOwnKey(parts.childKey),
           entities: {},
         };
         children.set(parts.childKey, child);
@@ -1656,7 +1662,11 @@
   }
 
   function childlessSchools(registry) {
-    return registry.schools.filter((school) => !registry.children.some((child) => child.schoolId === school.id));
+    return registry.schools.filter((school) => !registry.children.some((child) => child.schoolId === school.id && !child.own));
+  }
+
+  function childlessAmong(registry, chosen) {
+    return childlessSchools(registry).filter((school) => chosen.some((child) => child.own && child.schoolId === school.id));
   }
 
   function schoolOfChild(registry, child) {
@@ -1664,7 +1674,7 @@
   }
 
   function nameIsShared(children, child) {
-    return children.some((other) => other !== child && other.slug === child.slug);
+    return children.some((other) => other !== child && other.slug === child.slug && (child.own || !other.own));
   }
 
   function childLabel(registry, child) {
@@ -1672,7 +1682,9 @@
   }
 
   function childReference(children, child) {
-    return nameIsShared(children, child) && child.school ? `${child.name} (${child.school})` : child.slug;
+    if (!nameIsShared(children, child) || !child.school) return child.slug;
+    const twin = child.own && children.some((other) => other !== child && other.slug === child.slug && other.school === child.school && nameIsShared(children, other));
+    return twin ? child.id : `${child.name} (${child.school})`;
   }
 
   function discover(hass, again = false) {
@@ -1693,13 +1705,14 @@
     const wantedSlug = slugify(wanted);
     const exact = children.find((child) => child.id.toLowerCase() === wanted || child.deviceId.toLowerCase() === wanted);
     if (exact) return exact;
-    const withSchool = children.find(
+    const linkedFirst = (found) => found.find((child) => !child.own) || found[0] || null;
+    const withSchool = children.filter(
       (child) =>
         child.school &&
         (`${child.name} (${child.school})`.toLowerCase() === wanted || (child.fullSlug && child.fullSlug === wantedSlug))
     );
-    if (withSchool) return withSchool;
-    return children.find((child) => child.slug === wanted || child.name.toLowerCase() === wanted || wantedSlug === child.slug) || null;
+    if (withSchool.length) return withSchool.find((child) => childReference(children, child).toLowerCase() === wanted) || linkedFirst(withSchool);
+    return linkedFirst(children.filter((child) => child.slug === wanted || child.name.toLowerCase() === wanted || wantedSlug === child.slug));
   }
 
   function childColor(registry, child) {
@@ -1793,6 +1806,7 @@
       subjectCode: String(raw.subject_code || ""),
       subjectName: String(raw.subject || ""),
       teacher: String(raw.teacher || ""),
+      sharedWith: Array.isArray(raw.shared_with) ? raw.shared_with.map(String) : [],
       dayKey: dateKey(start, zone),
       firstDay: allDay ? raw.start.date : dateKey(start, zone),
       lastDay: allDay ? raw.end.date : dateKey(end, zone),
@@ -2162,8 +2176,10 @@
         blocks: null,
       };
       if (config.blocks) return this._planBlocks(plan, registry, hass, config);
-      if (!registry.children.length && childlessSchools(registry).length) {
-        return this._planBlocks(plan, registry, hass, { ...config, children: [], blocks: schoolBlocksOfLegacy() });
+      const named = config.view !== "family" && config.child && findChild(registry.children, config.child);
+      if (!named && !registry.children.some((child) => !child.own) && childlessSchools(registry).length) {
+        const blocks = registry.children.length ? blocksOfLegacy({ ...config, view: "family" }) : schoolBlocksOfLegacy();
+        return this._planBlocks(plan, registry, hass, { ...config, children: [], blocks });
       }
       if (config.view === "family") {
         const wanted = Array.isArray(config.children) ? config.children : [];
@@ -2216,8 +2232,8 @@
       const { zone, todayKey } = plan;
       const wanted = Array.isArray(config.children) ? config.children : [];
       this._pickChildren(plan, registry, wanted);
-      plan.childless = wanted.length ? [] : childlessSchools(registry);
-      plan.missing = (wanted.length ? plan.unknownChildren.length > 0 : !plan.children.length) && !plan.childless.length;
+      plan.childless = wanted.length ? childlessAmong(registry, plan.children) : childlessSchools(registry);
+      plan.missing = wanted.length ? plan.unknownChildren.length > 0 : !plan.children.length && !plan.childless.length;
       if (!registry.children.length && !plan.childless.length) plan.message = plan.t("children.none");
       plan.blocks = config.blocks.filter((entry) => blockOffered(hass, registry, blockOf(entry.key)));
       if (!config.blocks.length) plan.message = plan.t("block.noBlocks");
@@ -2247,6 +2263,8 @@
         const eventsCalendar = school.entities[KEY_SCHOOL_EVENTS];
         const ofSchool = plan.children.some((child) => child.schoolId === school.id) || plan.childless.includes(school);
         if (eventsCalendar && ofSchool && keys.has(KEY_SCHOOL_EVENTS)) {
+          plan.requests.push({ entityId: eventsCalendar, start: eventsStart, end: eventsEnd });
+        } else if (eventsCalendar && keys.has(KEY_SCHOOL_EVENTS) && hass.states[eventsCalendar] && this._otherAccountOf(plan, school)) {
           plan.requests.push({ entityId: eventsCalendar, start: eventsStart, end: eventsEnd });
         }
         const wantedSchool = plan.children.some((child) => child.schoolId === school.id && child.entities[KEY_LESSONS]);
@@ -2577,6 +2595,7 @@
         ["count.posts", numberOf(this._hass, child.entities[KEY_POSTS])],
         ["count.changes", numberOf(this._hass, child.entities[KEY_CHANGES])],
       ]
+        .filter(([key]) => !child.own || key === "count.changes")
         .map(([key, count]) => {
           const shown = count === null ? "unknown" : count;
           return `<span class="count" data-count="${shown}">${countBadge(count, t(key), plan)}<span>${esc(t(key))}</span></span>`;
@@ -2856,7 +2875,8 @@
 
     _noticesBlock(plan, entry, child, key, attribute) {
       const { locale, zone } = plan;
-      const children = child ? [child] : plan.children;
+      const children = (child ? [child] : plan.children).filter((member) => !member.own);
+      const ownSchools = plan.children.filter((member) => member.own).map((member) => member.schoolId);
       const items = [];
       const seen = new Set();
       let total = 0;
@@ -2881,8 +2901,8 @@
       for (const member of children) {
         collect(member.entities[key], (notice) => (plan.children.length > 1 ? String((notice && notice.child) || "") || this._childTag(plan, member) : ""));
       }
-      const schoolTag = plan.children.length > 0 || plan.childless.length > 1;
-      for (const school of plan.childless) collect(school.entities[key], () => (schoolTag ? school.name : ""));
+      const schoolTag = children.length > 0 || plan.childless.length > 1;
+      for (const school of plan.childless.filter((entry) => entry.entities[key] || !ownSchools.includes(entry.id))) collect(school.entities[key], () => (schoolTag ? school.name : ""));
       if (!items.length) return total === null ? this._unknownBlock(plan, entry) : "";
       return this._listBlock(plan, entry, items, (item, compact) => this._listRow(
         item.title,
@@ -2895,6 +2915,7 @@
     }
 
     _absencesBlock(plan, entry, child) {
+      if (child.own) return "";
       const { t, locale, zone } = plan;
       const state = stateOf(this._hass, child.entities[KEY_ABSENCES]);
       const listed = state && Array.isArray(state.attributes.absences) ? state.attributes.absences : [];
@@ -2915,6 +2936,10 @@
 
     _schoolsOf(plan) {
       return plan.registry.schools.filter((school) => plan.children.some((child) => child.schoolId === school.id) || plan.childless.includes(school));
+    }
+
+    _otherAccountOf(plan, school) {
+      return this._schoolsOf(plan).some((shown) => shown.entryId === school.entryId && shown.id !== school.id);
     }
 
     _schoolListBlock(plan, entry, key, attribute) {
@@ -3021,6 +3046,16 @@
         }));
     }
 
+    _eventsSharedWith(plan, byEntity, schools) {
+      return plan.registry.schools
+        .filter((school) => !schools.includes(school))
+        .flatMap((school) => this._upcomingSchoolEvents(plan, byEntity, school, "").map((item) => {
+          const shown = schools.find((own) => own.entryId === school.entryId && item.event.sharedWith.includes(own.schoolId));
+          return shown ? { ...item, school: schools.length > 1 ? shown.name : "" } : null;
+        }))
+        .filter(Boolean);
+    }
+
     _schoolEventWhen(plan, event) {
       const { t, locale, zone } = plan;
       if (event.allDay) {
@@ -3041,8 +3076,9 @@
       const schools = this._schoolsOf(plan);
       const items = schools
         .flatMap((school) => this._upcomingSchoolEvents(plan, byEntity, school, schools.length > 1 ? school.name : ""))
+        .concat(this._eventsSharedWith(plan, byEntity, schools))
         .sort((left, right) => left.event.start - right.event.start || left.event.summary.localeCompare(right.event.summary));
-      const failed = schools.some((school) => this._failed(plan, school.entities[KEY_SCHOOL_EVENTS]));
+      const failed = plan.registry.schools.some((school) => this._failed(plan, school.entities[KEY_SCHOOL_EVENTS]));
       if (!items.length) return failed ? this._failedBlock(plan, entry) : "";
       return this._listBlock(plan, entry, items, (item, compact) => this._listRow(
         item.event.summary,

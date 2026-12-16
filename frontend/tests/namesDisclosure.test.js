@@ -39,6 +39,20 @@ describe("a subject's code sits behind Change code", () => {
     expect(sheet.querySelector(".subject-fields").classList.contains("code-open")).toBe(true);
   });
 
+  test("the opened field stays open when the page is drawn again, and starts closed the next time", () => {
+    const { window } = loadApp();
+    const subjects = { D: { label: "Deutsch", color: "" }, E: { label: "Englisch", color: "" } };
+    const sheet = names(window, subjects);
+    sheet.querySelector(".subject-code-toggle").click();
+    window.eval("rerender();");
+    const hidden = () => [...window.document.querySelectorAll(".names-page label.subject-code")].map((field) => field.hidden);
+    expect(sheet.isConnected).toBe(false);
+    expect(hidden()).toEqual([false, true]);
+    expect(evalWith(window, "isPageFormDirty()")).toBe(false);
+    window.eval("closeNamesPage(); openNamesPage();");
+    expect(hidden()).toEqual([true, true]);
+  });
+
   test("an own code shows the field open, a derived one does not", () => {
     const { window } = loadApp();
     const sheet = names(window, {

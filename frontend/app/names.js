@@ -1,5 +1,5 @@
 function openNamesPage() {
-  state.namesPage = { connectionId: editingConnectionId(), schoolId: state.settingsSchoolId, saving: false };
+  state.namesPage = { connectionId: editingConnectionId(), schoolId: state.settingsSchoolId, saving: false, openCodes: new Set() };
   discardPageForm();
   openSettingsPage(SETTINGS_PAGE_NAMES);
 }
@@ -32,7 +32,7 @@ function namesPageView() {
     onclick: saveNamesPage,
   }, saving ? [el("span", { class: "spin" }), t("common.saving")] : t("common.save"));
   return el("div", { class: "names-page" }, [
-    namesGroup("subjects", draft.subjects, (code) => subjectRow(code, draft.subjects[code])),
+    namesGroup("subjects", draft.subjects, (code) => subjectRow(code, draft.subjects[code], state.namesPage && state.namesPage.openCodes)),
     namesGroup("teachers", draft.teachers, (code) => teacherRow(code, draft.teachers[code])),
     el("div", { class: "btn-stack names-actions" }, [save]),
   ]);
@@ -70,7 +70,7 @@ function sortedCodes(entries) {
   return Object.keys(entries || {}).sort((a, b) => a.localeCompare(b, currentLanguage(), { numeric: true, sensitivity: "base" }));
 }
 
-function subjectRow(code, subject) {
+function subjectRow(code, subject, openCodes) {
   const swatch = el("button", { class: "swatch swatch-trigger", type: "button", "aria-label": t("settings.subjects.color", { code }) });
   const applySwatchColor = () => {
     const vars = RanzenpostColour.cellVars(subject.color || SUBJECT_COLOR_NAMES[hashIndex(code, SUBJECT_COLOR_NAMES.length)]);
@@ -92,7 +92,7 @@ function subjectRow(code, subject) {
     subject.code = codeInput.value.trim().toUpperCase();
     delete subject.derived;
   });
-  const codeOpen = !!subject.code && subject.code !== code && !subject.derived;
+  const codeOpen = (!!openCodes && openCodes.has(code)) || (!!subject.code && subject.code !== code && !subject.derived);
   const codeField = el("label", { class: "field subject-code", hidden: codeOpen ? null : "hidden" }, [el("span", { class: "lbl" }, t("settings.names.code")), codeInput]);
   const fields = el("div", { class: codeOpen ? "subject-fields code-open" : "subject-fields" }, [
     el("label", { class: "field subject-name" }, [el("span", { class: "lbl" }, t("settings.names.name")), input]),
@@ -104,6 +104,7 @@ function subjectRow(code, subject) {
     hidden: codeOpen ? "hidden" : null,
     "aria-label": t("settings.names.codeChangeFor", { code }),
     onclick: () => {
+      if (openCodes) openCodes.add(code);
       codeField.hidden = false;
       codeToggle.hidden = true;
       fields.classList.add("code-open");

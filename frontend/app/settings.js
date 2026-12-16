@@ -29,7 +29,7 @@ function schoolSettingRows(id) {
     rows.push(...courseSettingRows(id));
     rows.push(...sourceChoiceSettingRows(id));
   }
-  if (moduleOn("absences") && !noChildren()) {
+  if (moduleOn("absences") && !noLinkedChildren()) {
     rows.push(settingRow(t("settings.phones"), t("settings.phones.count", { count: formatNumber((config.phones || []).filter((p) => p.number).length) }), () => openSheet(phonesSheet)));
   }
   return rows;

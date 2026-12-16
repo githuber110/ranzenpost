@@ -5,7 +5,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from .store import children_of_config, config_for_child, owning_connection
+from .store import children_of_config, config_for_child, is_own_key, owning_connection
 
 COMPONENT_TIMETABLE = "timetable"
 COMPONENT_SCHOOL_HOLIDAYS = "school_holidays"
@@ -23,6 +23,7 @@ COMPONENTS = (
     COMPONENT_OWN_ENTRIES,
     COMPONENT_SCHOOL_EVENTS,
 )
+OWN_PROFILE_COMPONENTS = tuple(name for name in COMPONENTS if name != COMPONENT_ABSENCES)
 SCHOOL_COMPONENTS = (
     COMPONENT_SCHOOL_HOLIDAYS,
     COMPONENT_PUBLIC_HOLIDAYS,
@@ -168,8 +169,14 @@ def is_school_subscription(entry):
     return not entry.get("child_key")
 
 
+def child_components(child_key):
+    return OWN_PROFILE_COMPONENTS if is_own_key(child_key) else COMPONENTS
+
+
 def allowed_components(entry):
-    return SCHOOL_COMPONENTS if is_school_subscription(entry) else COMPONENTS
+    if is_school_subscription(entry):
+        return SCHOOL_COMPONENTS
+    return child_components(entry.get("child_key"))
 
 
 def token_log_prefix(token):
@@ -347,7 +354,7 @@ class SubscriptionRegistry:
         config = self.store.load_config()
         if not child_key and school_id:
             return self._create_for_school(config, school_id, components, label, color, online)
-        selected = normalize_components(components)
+        selected = normalize_components(components, child_components(child_key))
         if not known_child(config, child_key):
             raise SubscriptionError(ERROR_CHILD)
         region = config_for_child(self.store, child_key).get("holiday_region")

@@ -327,7 +327,7 @@ function calendarCards(data) {
 
 function calendarSchoolWithoutChild(schoolId) {
   if (state.childrenRead !== true || state.childrenFailure) return false;
-  return !state.children.some((child) => schoolOfChild(child) === schoolId);
+  return !linkedChildren().some((child) => schoolOfChild(child) === schoolId);
 }
 
 function calendarSchoolName(schoolId) {
@@ -496,7 +496,7 @@ function calendarComponents(draft) {
   const offered = draft.childId ? CALENDAR_COMPONENTS : CALENDAR_SCHOOL_COMPONENTS;
   return offered.filter((component) => {
     if (component === CALENDAR_COMPONENT_SCHOOL_EVENTS) return calendarSchoolEventsOn(school) || draft.components.includes(component);
-    if (component === CALENDAR_COMPONENT_ABSENCES) return moduleOn("absences");
+    if (component === CALENDAR_COMPONENT_ABSENCES) return moduleOn("absences") && !isOwnProfile(state.children.find((child) => child.key === draft.childId));
     if (component === CALENDAR_COMPONENT_MARKS || component === CALENDAR_COMPONENT_TIMETABLE || component === CALENDAR_COMPONENT_OWN_ENTRIES) return moduleOn("timetable");
     return true;
   });

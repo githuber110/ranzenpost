@@ -96,6 +96,8 @@ class CancellationRegistry:
             "created_at": int(self.clock()),
         }
         with self._lock:
+            if not known_child(self.store.load_config(), child_key):
+                raise CancellationError(ERROR_CHILD)
             entries = self._read()
             taken = slot_of(entry)
             for stored in entries:

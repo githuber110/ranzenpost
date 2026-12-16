@@ -26,6 +26,16 @@ CHILDREN_FIELDS = ",".join(
         "children.courses", "children.courses.id", "children.courses.name", "children.courses.type",
     )
 )
+ROLE_NAME_KEYS = ("name", "role", "slug")
+TEACHER_ROLE_WORDS = ("teacher", "lehr")
+OWN_ACCOUNT_FIELDS = ",".join(
+    (
+        "id", "displayname", "forename", "surname", "roles",
+        "mainCourse", "mainCourse.id", "mainCourse.name",
+        "courses", "courses.id", "courses.name", "courses.type",
+        "children", "children.id",
+    )
+)
 PINBOARD_FIELDS = (
     "id,title,staticFiles,studentsAndGuardiansCanCreateTiles,author,"
     "columns,columns.tiles"
@@ -144,6 +154,45 @@ def _full_name(entry):
     return str(entry.get("displayname") or forename or surname or "").strip()
 
 
+def _course_ids(entry):
+    return sorted(
+        {
+            int(course.get("id"))
+            for course in entry.get("courses") or []
+            if isinstance(course, dict) and course.get("id") is not None
+        }
+    )
+
+
+def _role_name(role):
+    if isinstance(role, str):
+        return role.casefold()
+    if isinstance(role, dict):
+        for key in ROLE_NAME_KEYS:
+            if isinstance(role.get(key), str):
+                return role[key].casefold()
+    return ""
+
+
+def account_roles(payload):
+    roles = payload.get("roles") if isinstance(payload, dict) else None
+    return [name for name in (_role_name(role) for role in roles) if name] if isinstance(roles, list) else []
+
+
+def parse_own_account(payload):
+    if not isinstance(payload, dict) or payload.get("id") is None:
+        return None
+    main_course = payload.get("mainCourse") if isinstance(payload.get("mainCourse"), dict) else {}
+    return {
+        "account_id": str(payload["id"]),
+        "name": " ".join(str(payload.get("displayname") or "").split()) or _full_name(payload),
+        "class_name": normalize_class(main_course),
+        "course_ids": _course_ids(payload),
+        "roles": account_roles(payload),
+        "has_children": bool(payload.get("children")),
+    }
+
+
 def parse_children_from_me(payload):
     children = []
     for entry in (payload or {}).get("children") or []:
@@ -151,13 +200,6 @@ def parse_children_from_me(payload):
             continue
         raw_main_course = entry.get("mainCourse") or {}
         main_course = raw_main_course if isinstance(raw_main_course, dict) else {}
-        course_ids = sorted(
-            {
-                int(course.get("id"))
-                for course in entry.get("courses") or []
-                if isinstance(course, dict) and course.get("id") is not None
-            }
-        )
         name = _full_name(entry)
         if not name:
             continue
@@ -169,7 +211,7 @@ def parse_children_from_me(payload):
                 "class_name": normalize_class(raw_main_course),
                 "class_full": main_course.get("name") or "",
                 "class_code": main_course.get("externalId") or "",
-                "course_ids": course_ids,
+                "course_ids": _course_ids(entry),
             }
         )
     return children
@@ -479,6 +521,9 @@ class DieSchulAppClient:
 
     def me_with_children(self):
         return self._get("users/me", {"fields": CHILDREN_FIELDS})
+
+    def own_account(self):
+        return self._require("users/me", {"fields": OWN_ACCOUNT_FIELDS})
 
     def current_timetable(self, reference, course_ids, substitutions=False):
         return self._get(CURRENT_TIMETABLE_PATH, timetable_params(reference, course_ids, substitutions))

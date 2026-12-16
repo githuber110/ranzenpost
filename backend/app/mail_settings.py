@@ -31,6 +31,7 @@ WEB_UNKNOWN_KEY = "api.mail.webUnknown"
 SETTINGS_UNKNOWN_KEY = "api.mail.settings.unknown"
 SETTINGS_REFUSED_KEY = "api.mail.settings.refused"
 LOOKUP_PROBE = "ab"
+OUT_OF_TIME = "time budget reached"
 EVENT_UNKNOWN_KEY = "api.mail.event.unknown"
 EVENT_TEXT_LIMIT = 800
 EVENT_INVALID_KEY = "api.mail.event.invalidRequest"
@@ -151,13 +152,16 @@ class MailWebService:
         logger.info("school#%s mail settings pages found: %d (%s)", self.connection.id, len(found), ", ".join(path_pattern(entry["path"]) for entry in found) or "none")
         return pages
 
-    def structure(self):
+    def structure(self, expired=lambda: False):
         html = self._mail_page()
         data = mail_web.php_data(html)
         client = self._client()
         base = str(getattr(client, "base_url", "") or "")
         probes = []
         for candidate in mail_web.candidate_pages(html, base):
+            if expired():
+                probes.append({"path": candidate["path"], "guessed": candidate["guessed"], "verdict": OUT_OF_TIME})
+                continue
             try:
                 response = client.fetch(candidate["path"])
             except Exception as error:
@@ -173,12 +177,17 @@ class MailWebService:
         for path in mail_web.lookup_paths(data):
             answers = []
             for param in mail_web.LOOKUP_PARAMS:
+                if expired():
+                    break
                 response = client.fetch(path, {param: LOOKUP_PROBE})
                 answers.append((param, response))
                 if int(getattr(response, "status_code", 0) or 0) == 200:
                     break
             lookups.append({"path": path, "answers": answers})
         event = {"path": "", "found": False, "forms": [], "routes": []}
+        if expired():
+            event["error"] = OUT_OF_TIME
+            return {"account": mail_web.account(html), "probes": probes, "lookups": lookups, "event": event}
         try:
             calendar = client.fetch(mail_web.CALENDAR_PAGE)
             calendar_html = getattr(calendar, "text", "") or ""

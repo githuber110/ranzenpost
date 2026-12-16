@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from . import berlin, cancellations, feed_ics, holidays, marks, messages, own_entries, period_grid
 from .mapping import configured_time, subject_base
+from .shared_events import SHARED_WITH, events_of_account
 from .store import config_for_connection, connection_display_name, owning_connection, split_child_key
 from .subscriptions import (
     COMPONENT_ABSENCES,
@@ -116,6 +117,7 @@ class FeedEvent:
     teacher: str = ""
     substitution: bool = False
     moved: str = ""
+    shared_with: tuple = ()
 
 
 def _short_tag(seed):
@@ -945,10 +947,10 @@ def holiday_events(language, tag, day_map, start, end, kind, split_days):
     return events
 
 
-def school_calendar_events(language, snapshot, school_id):
+def school_calendar_events(language, snapshot, school_id, listed=None):
     entry = ((snapshot or {}).get("schools") or {}).get(school_id) or {}
     events = []
-    for item in entry.get("events") or []:
+    for item in (entry.get("events") or []) if listed is None else listed:
         event = _school_feed_event(language, school_id, item) if isinstance(item, dict) else None
         if event is not None:
             events.append(event)
@@ -996,6 +998,7 @@ def _school_feed_event(language, school_id, item):
         transparent=all_day,
         category=str(item.get("category") or ""),
         kind=SCHOOL_EVENT_KIND,
+        shared_with=tuple(item.get(SHARED_WITH) or ()),
     )
 
 
@@ -1155,7 +1158,7 @@ def calendar_name(language, subscription, config):
 
 def build_events(
     subscription, config, snapshot, day_map, blocked, today, now_epoch, mark_entries=(),
-    cancellation_entries=(),
+    cancellation_entries=(), school_events=None,
 ):
     language = messages.normalize_language(config.get("language"))
     child_id = subscription.get("child_key", "")
@@ -1216,7 +1219,7 @@ def build_events(
     if COMPONENT_OWN_ENTRIES in components:
         events.extend(own_entry_events(language, tag, config, snapshot, child_id, day_map, blocked, window))
     if COMPONENT_SCHOOL_EVENTS in components:
-        events.extend(school_calendar_events(language, snapshot, owning_connection(subscription)))
+        events.extend(school_calendar_events(language, snapshot, owning_connection(subscription), school_events))
     holiday_end = today + timedelta(days=HOLIDAY_DAYS_AHEAD)
     if COMPONENT_SCHOOL_HOLIDAYS in components:
         events.extend(
@@ -1306,7 +1309,7 @@ def subscription_config(store, subscription):
     return config_for_connection(store, owning_connection(subscription))
 
 
-def gather_events(subscription, store, holiday_calendar, now=None, open_without_region=False):
+def gather_events(subscription, store, holiday_calendar, now=None, open_without_region=False, accounts=()):
     moment = _moment(now)
     epoch = int(moment.replace(tzinfo=timezone.utc).timestamp())
     today = holidays.berlin_today(moment)
@@ -1328,6 +1331,7 @@ def gather_events(subscription, store, holiday_calendar, now=None, open_without_
         epoch,
         marks.entries_of(store.load_marks()),
         cancellations.entries_of(store.load_cancellations()),
+        events_of_account(store, snapshot, owning_connection(subscription), accounts) if accounts else None,
     )
 
 

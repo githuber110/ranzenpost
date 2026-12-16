@@ -10,7 +10,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.ranzenpost.const import CONF_CHILDREN, CONF_SCAN_INTERVAL, DOMAIN, MIN_ADDON_VERSION
 
-from . import CHILD_1, CHILD_2, HOST, PORT, SCHOOL, fixture, make_entry, make_legacy_entry, mock_addon, route, setup_entry
+from . import CHILD_1, CHILD_2, HOST, PORT, SCHOOL, find_device, fixture, make_entry, make_legacy_entry, mock_addon, route, setup_entry
 
 MANIFEST = pathlib.Path(__file__).resolve().parents[3] / "custom_components" / "ranzenpost" / "manifest.json"
 MANIFEST_VERSION = json.loads(MANIFEST.read_text(encoding="utf-8"))["version"]
@@ -25,11 +25,11 @@ async def test_setup_creates_the_school_and_child_devices(hass, aioclient_mock, 
     registry = dr.async_get(hass)
 
     assert entry.state is ConfigEntryState.LOADED
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
-    assert registry.async_get_device(identifiers={(DOMAIN, "school:school.example")}) is None
-    assert registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}")}) is None
-    child = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_1}")})
-    other = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_2}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
+    assert find_device(registry, (DOMAIN, "school:school.example")) is None
+    assert find_device(registry, (DOMAIN, f"school:{entry.entry_id}")) is None
+    child = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{CHILD_1}"))
+    other = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{CHILD_2}"))
     assert school.name == "Ranzenpost Sample School"
     assert school.sw_version == MANIFEST_VERSION
     assert child.name == "Ranzenpost Alex"
@@ -45,8 +45,8 @@ async def test_devices_get_the_panel_link_once_the_addon_reports_its_ingress_pat
     info["ingress_path"] = ""
     entry = await setup_entry(hass, aioclient_mock, info=info)
     registry = dr.async_get(hass)
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
-    child = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_1}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
+    child = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{CHILD_1}"))
     assert school.configuration_url is None
     assert child.configuration_url is None
 
@@ -56,8 +56,8 @@ async def test_devices_get_the_panel_link_once_the_addon_reports_its_ingress_pat
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
-    child = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_1}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
+    child = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{CHILD_1}"))
     assert school.configuration_url == "homeassistant://hassio/ingress/ranzenpost"
     assert child.configuration_url == "homeassistant://hassio/ingress/ranzenpost"
 
@@ -83,9 +83,9 @@ async def test_setup_moves_a_school_device_keyed_by_the_host_onto_the_school_id(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
     assert school.id == legacy.id
-    assert registry.async_get_device(identifiers={(DOMAIN, "school:school.example")}) is None
+    assert find_device(registry, (DOMAIN, "school:school.example")) is None
     assert len(dr.async_entries_for_config_entry(registry, entry.entry_id)) == 3
 
 
@@ -111,8 +111,8 @@ async def test_setup_moves_the_single_school_devices_of_the_previous_release_ont
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
-    child = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_1}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
+    child = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{CHILD_1}"))
     assert school.id == old_school.id
     assert child.id == old_child.id
     assert len(dr.async_entries_for_config_entry(registry, entry.entry_id)) == 3
@@ -223,7 +223,7 @@ async def test_an_unconfigured_addon_still_sets_up_the_school_device(hass, aiocl
     await hass.async_block_till_done()
 
     registry = dr.async_get(hass)
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
     assert school is not None
     assert school.name == f"Ranzenpost {SCHOOL}"
     assert hass.states.get("sensor.ranzenpost_school_connection").state == "unconfigured"
@@ -234,7 +234,7 @@ async def test_the_school_device_is_renamed_once_its_school_name_becomes_known(h
     info["schools"][0].update(name="")
     entry = await setup_entry(hass, aioclient_mock, info=info)
     registry = dr.async_get(hass)
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
     assert school.name == "Ranzenpost school.example"
 
     aioclient_mock.clear_requests()
@@ -243,7 +243,7 @@ async def test_the_school_device_is_renamed_once_its_school_name_becomes_known(h
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
     assert school.name == "Ranzenpost Sample School"
 
 
@@ -442,7 +442,7 @@ async def test_devices_link_the_app_panel_when_home_assistant_names_add_ons_apps
     hass.data["frontend_panels"] = {"app": object(), "local_ranzenpost": object()}
     entry = await setup_entry(hass, aioclient_mock)
     registry = dr.async_get(hass)
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
     assert school.configuration_url == "homeassistant://app/ranzenpost"
     state = next(state for state in hass.states.async_all("sensor") if "ingress_path" in state.attributes)
     assert state.attributes["ingress_path"] == "/app/ranzenpost"

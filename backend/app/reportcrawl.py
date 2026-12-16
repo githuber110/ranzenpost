@@ -23,7 +23,7 @@ from .iserv.forms import find_login_form, parse_forms
 from .iserv.pages import FORM_PAGE_WORDS, WRITE_WORDS as SHARED_WRITE_WORDS
 from .iserv.pages import action_link
 from .iserv.pages import path_of, status_of
-from .iserv.dsa import CHILDREN_FIELDS, timetable_params
+from .iserv.dsa import CHILDREN_FIELDS, TEACHER_ROLE_WORDS, account_roles, timetable_params
 from .iserv.school_calendar import (
     APPOINTMENTS_PATH,
     CALENDAR_EVENTS_PATH,
@@ -46,7 +46,10 @@ from .reportexplore import (
     app_bases,
     app_root_line,
     as_prefixes,
+    card_lines,
     client_redirect,
+    closed_page,
+    closed_script,
     embedded_sources,
     widget_frame_paths,
     widget_host,
@@ -60,6 +63,7 @@ from .reportexplore import (
     free_part,
     free_shape,
     join_lines,
+    list_beside,
     never_hit,
     notice_blocks,
     prefix_rest,
@@ -67,6 +71,7 @@ from .reportexplore import (
     row_text_lines,
     part_words,
     rule_for,
+    WordlessAnswer,
 )
 from .reportlists import crawl_page_lines
 from .scriptscan import SCRIPT_ROOT, endpoint_rows, inline_endpoints, script_endpoints, script_label, script_line, script_sources
@@ -78,6 +83,7 @@ MAX_PAGES_PER_REPORT = 64
 MAX_APIS_PER_MODULE = 5
 MAX_MODULE_LINES = 400
 REPORT_SECONDS = 90
+REPORT_TOTAL_SECONDS = 150
 REQUEST_SECONDS = 5
 MIN_REQUEST_SECONDS = 0.5
 STOP_PAGES = "pages"
@@ -186,8 +192,9 @@ STUDENT_LIST_FIELDS = "id,forename,surname,displayname,mainCourse,mainCourse.nam
 STUDENT_LIST_HEAD = "##### Student list as the school app asks it (students/)"
 APP_TIMETABLE_HEAD = "##### Timetable as the school app asks it for the first listed student"
 FAMILY_ROLE_WORDS = ("student", "pupil", "schueler", "guardian", "parent", "eltern")
-STAFF_ROLE_WORDS = ("teacher", "admin", "lehr", "leitung", "sekretar", "staff", "employee", "mitarbeit", "verwalt")
+STAFF_ROLE_WORDS = TEACHER_ROLE_WORDS + ("admin", "leitung", "sekretar", "staff", "employee", "mitarbeit", "verwalt")
 PLAN_MODULE_PATH = "/iserv/plan/"
+PLAN_OVERVIEW_PATH = "/iserv/plan/overview"
 SUBSTITUTIONS_PATH = modules.DSA_API + "/substitutions/"
 BOARD_MESSAGES_PATH = modules.DSA_API + "/substitutionBoardMessages/"
 SUBSTITUTIONS_HEAD = "##### Substitutions and board messages as the school app asks them"
@@ -350,6 +357,13 @@ def crawl_links(html, page_url, prefix, limit, routes=READ_ROUTES, external=Fals
         if any(anchor.has_attr(name) for name in BLOCKED_ATTRIBUTES):
             skip(SKIP_ATTRIBUTE)
             continue
+        if rule is not None and rule.lists:
+            if write_path(target.path) or not list_beside(target.path, page.path, prefix, rule, text):
+                skip(SKIP_PATH)
+                continue
+            if target.query:
+                skip(SKIP_QUERY)
+                continue
         detail = has_id(target.path)
         if detail and not external and not details:
             skip(SKIP_DETAIL)
@@ -357,7 +371,7 @@ def crawl_links(html, page_url, prefix, limit, routes=READ_ROUTES, external=Fals
         if write_path(target.path, rule.forms if rule is not None else frozenset()):
             skip(SKIP_PATH)
             continue
-        if not path_allowed(target.path, prefix, routes, ids=detail, external=external, rule=rule):
+        if not (rule is not None and rule.lists) and not path_allowed(target.path, prefix, routes, ids=detail, external=external, rule=rule):
             skip(SKIP_PATH)
             continue
         if not query_allowed(target.query, routes):
@@ -511,9 +525,15 @@ def own_scripts_first(sources, page_url):
 def script_facts(client, response, cache, root=SCRIPT_ROOT, link_shape=None, limit=MAX_SCRIPTS_PER_MODULE, counted=False):
     page_url = str(getattr(response, "url", "") or "")
     sources = own_scripts_first(script_sources(getattr(response, "text", "") or "", page_url, root), page_url)
+    rule = rule_for(module_prefix(path_of(page_url))) if root == SCRIPT_ROOT else None
+    if rule is not None and rule.lists:
+        closed = len([path for path in sources if closed_script(path)])
+        sources = [path for path in sources if not closed_script(path)]
+    else:
+        closed = 0
     if not sources:
-        return [], {}
-    lines = ["##### Script endpoints"]
+        return ["- Scripts not read: %d outside the static files" % closed] if closed else [], {}
+    lines = ["##### Script endpoints"] + (["- Scripts not read: %d outside the static files" % closed] if closed else [])
     facts = []
     found = {}
     for path in sources[:limit]:
@@ -532,9 +552,19 @@ def script_facts(client, response, cache, root=SCRIPT_ROOT, link_shape=None, lim
     return lines, found
 
 
+def page_skeleton(answer, rule, link_shape=None):
+    return response_skeleton(worded(answer, rule), link_shape)
+
+
+def worded(answer, rule):
+    return WordlessAnswer(answer) if rule is not None and rule.lists and body_kind(answer) == "html" else answer
+
+
 def module_link_structure(client, row, nav_paths, cache, today):
     lines = ["#### %s (%s)" % (row["slug"], row["name"])]
     real = (nav_paths or {}).get(row.get("segment") or row["slug"])
+    if real and closed_page(real, module_prefix(real)):
+        real = None
     path = real or row["page"]
     label = menu_shape(path) + ("" if real else " (guessed, not in the menu)")
     answer, problem = read_unfollowed(client, path)
@@ -549,18 +579,22 @@ def module_link_structure(client, row, nav_paths, cache, today):
         lines.extend(hop_lines)
         path = path_of(getattr(answer, "url", "")) if answer is not None else path
     if answer is not None and status_of(answer) == 200:
-        lines.extend(response_skeleton(answer))
+        lines.extend(page_skeleton(answer, rule_for(module_prefix(path))))
         if body_kind(answer) == "html":
             rule = rule_for(module_prefix(path))
             limit = rule.scripts if rule is not None and rule.scripts else MAX_SCRIPTS_PER_MODULE
             lines.extend(script_facts(client, answer, cache, SCRIPT_ROOT, None, limit)[0])
             lines.extend(module_crawl(client, answer, module_prefix(path), menu_shape, cache, SCRIPT_ROOT))
-            lines.extend(own_frame_lines(client, answer))
-            lines.extend(client_redirect_lines(client, answer))
+            only_lists = rule is not None and rule.lists
+            if not only_lists:
+                lines.extend(own_frame_lines(client, answer))
+            lines.extend(client_redirect_lines(client, answer, follow=not only_lists))
             if rule is not None and rule.frames:
                 lines.extend(frame_chain_lines(client, answer))
     elif answer is not None and redirect_of(answer) == REDIRECT_OTHER_HOST and followed:
         lines.append("- Redirect: to another host after a same-host redirect, not followed")
+    elif answer is not None and redirect_of(answer) == REDIRECT_OTHER_HOST and rule_for(module_prefix(path)) is not None and rule_for(module_prefix(path)).lists:
+        lines.append("- Redirect: to another host, not followed")
     elif answer is not None and redirect_of(answer) == REDIRECT_OTHER_HOST and row["slug"] in SIGN_IN_ONLY_MODULES:
         lines.append("- Redirect: to a sign-in service on another host, not followed")
     elif answer is not None and redirect_of(answer) == REDIRECT_OTHER_HOST and callable(getattr(client, "continue_chain", None)):
@@ -594,6 +628,9 @@ def follow_same_host(client, answer):
         shape = menu_shape(path)
         if not path.startswith(MENU_LINK_PREFIX) or sign_in_path(path):
             lines.append("- Redirect: stopped before %s, not a module page" % shape)
+            return None, lines
+        if closed_page(path + ("?" if urlsplit(target).query else ""), module_prefix(path)):
+            lines.append("- Redirect: stopped before %s, not a list page" % shape)
             return None, lines
         if path in seen or len(seen) >= MAX_SAME_HOST_HOPS:
             lines.append("- Redirect: stopped before %s, too many hops" % shape)
@@ -717,22 +754,6 @@ def own_entries_fact(payload):
     return "- Entries: no student blocks, entries at the top %d" % (len(entries) if isinstance(entries, list) else 0)
 
 
-ROLE_NAME_KEYS = ("name", "role", "slug")
-
-
-def _role_name(role):
-    if isinstance(role, str):
-        return role.casefold()
-    if isinstance(role, dict):
-        for key in ROLE_NAME_KEYS:
-            if isinstance(role.get(key), str):
-                return role[key].casefold()
-    return ""
-
-
-def account_roles(payload):
-    roles = payload.get("roles") if isinstance(payload, dict) else None
-    return [name for name in (_role_name(role) for role in roles) if name] if isinstance(roles, list) else []
 
 
 def _plan_link(href):
@@ -950,6 +971,11 @@ def plan_module_lines(client):
     if answer is None:
         return lines + ["- Answer: %s" % problem]
     lines.append(page_answer_line(PLAN_MODULE_PATH, answer))
+    if status_of(answer) == 404 and budget.take():
+        answer, problem = read_unfollowed(client, PLAN_OVERVIEW_PATH)
+        if answer is None:
+            return lines + ["- Answer: %s" % problem]
+        lines.append(page_answer_line(PLAN_OVERVIEW_PATH, answer))
     if status_of(answer) != 200:
         return lines
     soup = BeautifulSoup(getattr(answer, "text", "") or "", "html.parser")
@@ -1102,6 +1128,8 @@ def script_words(pattern):
 
 def _api_targets(endpoints, prefix, scope=MODULE_SCOPE, bases=()):
     rule = scope.rule
+    if rule is not None and rule.lists:
+        return [], []
     resolving = rule is not None and rule.apis
     targets = []
     resolved = []
@@ -1139,11 +1167,13 @@ def rule_page_lines(client, rule, answer, link_shape, prefix, landing=False):
     html = getattr(answer, "text", "") or ""
     url = str(getattr(answer, "url", "") or "")
     lines = []
-    root = app_root_line(html) if landing else ""
+    root = app_root_line(worded(answer, rule).text) if landing and html else ""
     if root:
         lines.append(root)
     if rule.join:
         lines.extend(join_lines(html, url, link_shape))
+    if rule.cards:
+        lines.extend(card_lines(html, url, link_shape))
     if rule.rows:
         lines.extend(row_text_lines(html))
     if rule.widgets:
@@ -1261,7 +1291,7 @@ def module_crawl(client, landing, prefix, link_shape, cache, root, scope=MODULE_
         lines.append("- Crawl prefixes: " + ", ".join(link_shape(candidate) for candidate in as_prefixes(prefix)))
     lines.append("- Crawl: %d linked pages, skipped %s" % (len(links), skipped_text(skipped)))
     lines.extend(rule_page_lines(client, scope.rule, landing, link_shape, prefix, landing=True))
-    entries, endpoints = _write_entries(landing, script_facts(client, landing, cache, root, link_shape, scope.scripts, scope.external)[1], link_shape)
+    entries, endpoints = _write_entries(worded(landing, scope.rule), script_facts(client, landing, cache, root, link_shape, scope.scripts, scope.external)[1], link_shape)
     queue = [(link, 1) for link in links]
     shapes = {_shape_key(link.path) for link in links} | {_shape_key(path_of(getattr(landing, "url", "")))}
     crawled = 0
@@ -1280,14 +1310,14 @@ def module_crawl(client, landing, prefix, link_shape, cache, root, scope=MODULE_
         lines.append(page_answer_line(label, answer))
         if status_of(answer) != 200:
             continue
-        lines.extend(response_skeleton(answer, link_shape))
+        lines.extend(page_skeleton(answer, scope.rule, link_shape))
         if body_kind(answer) == "html":
             lines.extend(crawl_page_lines(primary, answer))
             lines.extend(conference_booking_lines(client, answer))
             lines.extend(rule_page_lines(client, scope.rule, answer, link_shape, prefix))
             script_lines, scripts_found = script_facts(client, answer, cache, root, link_shape, scope.scripts, scope.external)
             lines.extend(script_lines)
-            found, seen = _write_entries(answer, scripts_found, link_shape)
+            found, seen = _write_entries(worded(answer, scope.rule), scripts_found, link_shape)
             entries.extend(entry for entry in found if entry not in entries)
             endpoints |= seen
             if level < scope.depth:
@@ -1572,6 +1602,8 @@ def menu_paths_by_segment(links):
     mapping = {}
     for path in links:
         segment = _menu_segment(path)
+        if segment and closed_page(path, module_prefix(path)):
+            continue
         if segment and (segment not in mapping or len(path) < len(mapping[segment])):
             mapping[segment] = path
     return mapping

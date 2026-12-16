@@ -1,3 +1,4 @@
+import json
 import logging
 
 import pytest
@@ -5,11 +6,11 @@ from fastapi.testclient import TestClient
 
 from app import modules
 from app.iserv import addressbook, files, mailinglists
-from app.iserv.errors import DataError
+from app.iserv.errors import DataError, OutageError
 from app.server import create_app
 from app.service import IServService
 from app.store import Store
-from tests.account_fakes import LIST_ROOT, OWN_ROOT, SCHOOL, TOKEN, FakeAccountSchool
+from tests.account_fakes import LIST_ROOT, OWN_ROOT, SCHOOL, TOKEN, Answer, FakeAccountSchool
 from tests.mail_web_fakes import SCHOOL as MAIL_SCHOOL
 from tests.mail_web_fakes import FakeMailWeb
 from tests.support import add_school
@@ -36,6 +37,7 @@ def entry_named(listing, name):
 
 def test_the_file_table_is_read_by_its_header_words():
     school = FakeAccountSchool()
+    school.rows_in_page = True
     parsed = files.parse_listing(school.file_page(OWN_ROOT, ""), SCHOOL + OWN_ROOT)
     assert [(entry["name"], entry["kind"]) for entry in parsed["entries"]] == [
         ("Projekte", "folder"),
@@ -73,6 +75,136 @@ def test_a_folder_without_a_type_column_is_known_by_its_icon_or_missing_extensio
     parsed = files.parse_listing(html, SCHOOL + OWN_ROOT)
     assert [(entry["name"], entry["kind"]) for entry in parsed["entries"]] == [("Ablage", "folder"), ("Klasse 5.2", "folder"), ("Plan.pdf", "file")]
     assert parsed["upload"] is None
+
+
+def test_the_file_page_as_schools_serve_it_carries_no_rows_and_the_background_list_names_the_entries():
+    school = FakeAccountSchool()
+    page_only = files.parse_listing(school.file_page(OWN_ROOT, ""), SCHOOL + OWN_ROOT)
+    assert page_only["framed"] is True and page_only["entries"] == []
+    entries = files.parse_background(school.background_list_answer(OWN_ROOT, "").text)
+    assert [(entry["name"], entry["kind"]) for entry in entries] == [
+        ("Projekte", "folder"),
+        ("Lesetagebuch.pdf", "file"),
+        ("Notizen.txt", "file"),
+    ]
+    folder, pdf = entries[0], entries[1]
+    assert folder["path"] == OWN_ROOT + "/Projekte" and folder["size_text"] == ""
+    assert pdf["path"] == OWN_ROOT + "/Lesetagebuch.pdf"
+    assert (pdf["size_text"], pdf["type_text"], pdf["modified"], pdf["modified_text"]) == ("120 KB", "PDF-Dokument", "2026-10-12T08:30", "12.10.2026 08:30")
+
+
+def test_the_background_list_keeps_only_entries_inside_the_file_module():
+    payload = (
+        '{"data": ['
+        '{"name": {"text": "Fremd", "link": "/iserv/admin/users"}, "type": {"display": "Ordner", "id": "folder"}},'
+        '{"name": {"text": "..", "link": "/iserv/file/-/Files"}, "type": {"display": "Ordner", "id": "folder"}},'
+        '{"name": {"text": "<b>Plan</b>.pdf", "link": "/iserv/file/-/Files/Plan.pdf"}, "type": {"display": "Datei", "id": "file"}},'
+        '{"name": {"text": "Plan.pdf", "link": "/iserv/file/-/Files/Plan.pdf"}, "type": {"display": "Datei", "id": "file"}},'
+        '"broken"'
+        ']}'
+    )
+    assert [(entry["name"], entry["kind"]) for entry in files.parse_background(payload)] == [("Plan.pdf", "file")]
+    assert files.parse_background("<html>Dateien</html>") is None
+    assert files.parse_background('{"rows": []}') is None
+    assert files.parse_background('{"data": []}') == []
+
+
+def test_a_folder_the_background_list_shows_as_empty_is_empty(tmp_path):
+    school = FakeAccountSchool()
+    school.own[""] = []
+    service, school_id, _ = school_service(tmp_path, school)
+    assert service.file_listing(school_id)["entries"] == []
+
+
+def test_without_the_background_list_the_rows_on_the_page_are_read(tmp_path):
+    school = FakeAccountSchool()
+    school.background_list = False
+    school.rows_in_page = True
+    service, school_id, _ = school_service(tmp_path, school)
+    own = service.file_listing(school_id)
+    assert [entry["name"] for entry in own["entries"]] == ["Projekte", "Lesetagebuch.pdf", "Notizen.txt"]
+
+
+def test_a_page_without_rows_and_without_the_background_list_is_unreadable_not_empty(tmp_path):
+    school = FakeAccountSchool()
+    school.background_list = False
+    service, school_id, _ = school_service(tmp_path, school)
+    with pytest.raises(DataError) as caught:
+        service.file_listing(school_id)
+    assert caught.value.message_key == "api.files.shape"
+
+
+def background_item(name, link, type_display="", type_id="", size="", icon=""):
+    return {"name": {"text": name, "link": link, "icon": icon}, "type": {"display": type_display, "id": type_id}, "size": {"display": size}}
+
+
+def test_the_background_list_keeps_folders_named_like_actions_and_reads_unusual_folder_types():
+    payload = json.dumps({"data": [
+        background_item("Upload Hausaufgaben", OWN_ROOT + "/Upload%20Hausaufgaben/", "Dateiordner", "inode/directory", "<button>Berechnen</button>"),
+        background_item("Tom &amp; Jerry.pdf", OWN_ROOT + "/Tom%20%26%20Jerry.pdf", "Datei", "file", "2 KB"),
+    ]})
+    entries = files.parse_background(payload)
+    assert [(entry["name"], entry["kind"], entry["path"]) for entry in entries] == [
+        ("Upload Hausaufgaben", "folder", OWN_ROOT + "/Upload%20Hausaufgaben"),
+        ("Tom & Jerry.pdf", "file", OWN_ROOT + "/Tom%20%26%20Jerry.pdf"),
+    ]
+
+
+def test_a_background_list_whose_entries_are_all_unusable_is_unreadable_not_empty():
+    payload = json.dumps({"data": [background_item("Fremd", "/iserv/admin/users", "Ordner", "folder")]})
+    assert files.parse_background(payload) is None
+    assert files.parse_background("[" * 100000) is None
+
+
+def test_the_background_list_is_asked_with_the_header_the_school_page_uses(tmp_path):
+    school = FakeAccountSchool()
+    school.background_list = False
+    school.rows_in_page = True
+    service, school_id, _ = school_service(tmp_path, school)
+    assert [entry["name"] for entry in service.file_listing(school_id)["entries"]] == ["Projekte", "Lesetagebuch.pdf", "Notizen.txt"]
+    school.background_list = True
+    school.rows_in_page = False
+    school.background_extra = [background_item("Extra.pdf", OWN_ROOT + "/Extra.pdf", "Datei", "file", "1 KB")]
+    assert "Extra.pdf" in [entry["name"] for entry in service.file_listing(school_id)["entries"]]
+
+
+def test_a_school_outage_on_the_background_list_is_an_outage(tmp_path):
+    school = FakeAccountSchool()
+    school.background_status = 503
+    service, school_id, _ = school_service(tmp_path, school)
+    with pytest.raises(OutageError):
+        service.file_listing(school_id)
+
+
+@pytest.mark.parametrize("rows_in_page", [False, True])
+def test_a_refused_background_list_falls_back_to_page_rows_or_is_unreadable(tmp_path, rows_in_page):
+    school = FakeAccountSchool()
+    school.background_status = 403
+    school.rows_in_page = rows_in_page
+    service, school_id, _ = school_service(tmp_path, school)
+    if rows_in_page:
+        assert [entry["name"] for entry in service.file_listing(school_id)["entries"]] == ["Projekte", "Lesetagebuch.pdf", "Notizen.txt"]
+        return
+    with pytest.raises(DataError) as caught:
+        service.file_listing(school_id)
+    assert caught.value.message_key == "api.files.shape"
+
+
+def test_a_sign_in_page_instead_of_the_background_list_is_not_an_empty_folder(tmp_path):
+    school = FakeAccountSchool()
+    school.background_login = True
+    service, school_id, _ = school_service(tmp_path, school)
+    with pytest.raises(DataError):
+        service.file_listing(school_id)
+
+
+def test_a_search_answer_with_a_table_but_no_rows_is_unreadable_not_without_hits(tmp_path, monkeypatch):
+    school = FakeAccountSchool()
+    service, school_id, _ = school_service(tmp_path, school)
+    monkeypatch.setattr(school, "_search", lambda values: Answer(200, school.url("/iserv/file/search"), school.file_page(OWN_ROOT, "", rows="")))
+    with pytest.raises(DataError) as caught:
+        service.file_search(school_id, "own", "plakat")
+    assert caught.value.message_key == "api.files.shape"
 
 
 def test_the_own_files_and_a_folder_are_read_and_unknown_paths_are_refused(tmp_path):

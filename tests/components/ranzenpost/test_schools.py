@@ -14,6 +14,7 @@ from . import (
     PORT,
     SCHOOL,
     SECOND_SCHOOL,
+    find_device,
     fixture,
     make_entry,
     mock_addon,
@@ -37,12 +38,12 @@ async def test_two_schools_get_one_device_each_and_the_children_hang_below_their
     entry = await setup_entry(hass, aioclient_mock, info=two_schools_info())
     registry = dr.async_get(hass)
 
-    first = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
-    second = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SECOND_SCHOOL}")})
+    first = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
+    second = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SECOND_SCHOOL}"))
     assert first.name == "Ranzenpost Sample School"
     assert second.name == "Ranzenpost Other School"
-    kim = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_2}")})
-    robin = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{OTHER_ROBIN}")})
+    kim = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{CHILD_2}"))
+    robin = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{OTHER_ROBIN}"))
     assert kim.via_device_id == first.id
     assert robin.via_device_id == second.id
     assert robin.name == "Ranzenpost Robin"
@@ -58,8 +59,8 @@ async def test_a_shared_first_name_gets_the_school_in_the_entity_id_and_the_devi
     assert hass.states.get("sensor.ranzenpost_alex_unread_letters") is None
     assert hass.states.get("sensor.ranzenpost_kim_unread_letters").state == "0"
     assert hass.states.get("sensor.ranzenpost_robin_unread_letters").state == "0"
-    first_alex = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_1}")})
-    other_alex = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{OTHER_ALEX}")})
+    first_alex = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{CHILD_1}"))
+    other_alex = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{OTHER_ALEX}"))
     assert first_alex.name == "Ranzenpost Alex (Sample School)"
     assert other_alex.name == "Ranzenpost Alex (Other School)"
     entities = er.async_get(hass)
@@ -107,8 +108,8 @@ async def test_the_modules_of_one_school_do_not_decide_the_entities_of_the_other
 async def test_a_removed_school_reloads_the_entry_and_frees_its_devices(hass, aioclient_mock, frozen_now):
     entry = await setup_entry(hass, aioclient_mock, info=two_schools_info())
     registry = dr.async_get(hass)
-    second = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SECOND_SCHOOL}")})
-    robin = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{OTHER_ROBIN}")})
+    second = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SECOND_SCHOOL}"))
+    robin = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{OTHER_ROBIN}"))
     assert await async_remove_config_entry_device(hass, entry, second) is False
     assert await async_remove_config_entry_device(hass, entry, robin) is False
 
@@ -176,7 +177,7 @@ async def test_two_addon_hosts_live_side_by_side_as_two_entries(hass, aioclient_
     registry = dr.async_get(hass)
     assert len(dr.async_entries_for_config_entry(registry, first.entry_id)) == 3
     assert len(dr.async_entries_for_config_entry(registry, second.entry_id)) == 2
-    assert registry.async_get_device(identifiers={(DOMAIN, f"school:{second.entry_id}:{SECOND_SCHOOL}")}) is not None
+    assert find_device(registry, (DOMAIN, f"school:{second.entry_id}:{SECOND_SCHOOL}")) is not None
     assert hass.states.get("sensor.ranzenpost_robin_unread_letters").state == "0"
     assert hass.states.get("sensor.ranzenpost_alex_unread_letters").state == "2"
     entities = er.async_get(hass)

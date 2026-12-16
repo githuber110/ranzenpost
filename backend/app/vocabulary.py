@@ -188,3 +188,12 @@ HEADER_WORDS = frozenset(variant for word in TASK_NEWS_WORDS for variant in fold
 
 def known_header_word(token):
     return known_word(token) or any(variant in HEADER_WORDS for variant in fold_variants(token))
+
+
+FORM_LIST_LABELS = frozenset({"meine abgaben", "meine antraege", "my submissions", "my requests", "my applications"})
+FORM_STATUS_WORDS = frozenset(
+    (
+        "ausgefuellt offen abgelehnt angenommen abgelaufen genehmigt eingereicht entwurf neu erledigt beantwortet geschlossen "
+        "pflicht freiwillig filled open rejected accepted expired approved submitted draft new done answered closed required optional"
+    ).split()
+)

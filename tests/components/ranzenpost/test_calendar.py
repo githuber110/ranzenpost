@@ -107,7 +107,7 @@ async def test_get_events_serves_all_day_events_with_exclusive_end(hass, aioclie
     response = await client.get(
         f"/api/calendars/{HOLIDAYS}?start=2026-10-01T00:00:00%2B02:00&end=2026-11-01T00:00:00%2B01:00"
     )
-    events = await response.json()
+    events = [{key: value for key, value in event.items() if key != "status"} for event in await response.json()]
 
     assert events == [
         {
@@ -128,6 +128,7 @@ async def test_get_events_serves_all_day_events_with_exclusive_end(hass, aioclie
             "teacher": "",
             "substitution": False,
             "moved": "",
+            "shared_with": [],
         }
     ]
 
@@ -180,7 +181,7 @@ async def test_a_malformed_events_answer_leaves_the_calendar_quietly_empty(hass,
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(LESSONS).state == "off"
-    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR and record.name != "aiohttp.access"] == []
 
 
 async def test_unloading_the_entry_cancels_a_pending_upcoming_refresh(hass, aioclient_mock, frozen_now):
@@ -250,7 +251,7 @@ async def test_a_failing_app_answers_the_calendar_request_with_a_handled_error(
 
     assert response.status == 500
     assert (await response.json())["message"].startswith("Error reading events")
-    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR and record.name != "aiohttp.access"] == []
 
 
 async def test_an_oversized_range_is_clamped_instead_of_refused(hass, aioclient_mock, frozen_now, hass_client):

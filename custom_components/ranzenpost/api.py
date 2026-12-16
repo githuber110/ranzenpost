@@ -8,7 +8,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import CONFIRMED_ONLY_MODULES, MODULES, MOVE_DIRECTIONS, REQUEST_TIMEOUT
+from .const import CONFIRMED_ONLY_MODULES, MODULES, MOVE_DIRECTIONS, OWN_PROFILE_MODULES, REQUEST_TIMEOUT
 
 ROUTE_INFO = "/api/integration/info"
 ROUTE_STATE = "/api/integration/state"
@@ -23,6 +23,7 @@ AUTH_STATUSES = (401, 403)
 HEADER_INTEGRATION = "X-Ranzenpost-Integration"
 HEADER_INSTALLED = "X-Ranzenpost-Integration-Installed"
 KEY_SEPARATOR = ":"
+OWN_CHILD_PREFIX = "own:"
 KEY_SCHOOLS = "schools"
 CHANGE_ID_SEPARATOR = "|"
 
@@ -66,12 +67,17 @@ def school_of_key(key: str) -> str:
     return school if separator else ""
 
 
+def is_own_key(key: str) -> bool:
+    return str(key or "").partition(KEY_SEPARATOR)[2].startswith(OWN_CHILD_PREFIX)
+
+
 @dataclass(frozen=True)
 class Child:
     key: str
     name: str
     class_name: str
     school_id: str
+    own_profile: bool = False
 
     @property
     def first_name(self) -> str:
@@ -91,6 +97,7 @@ class Child:
             name=str(data.get("name") or ""),
             class_name=str(data.get("class_name") or ""),
             school_id=school_id or school_of_key(key),
+            own_profile=data.get("own_profile") is True,
         )
 
 
@@ -108,6 +115,9 @@ class Modules:
 
     def has(self, name: str) -> bool:
         return name in self.available
+
+    def only(self, names: frozenset[str]) -> Modules:
+        return Modules(self.available & names, self.disabled)
 
     def as_dict(self) -> dict[str, bool]:
         return {name: name in self.available for name in MODULES}
@@ -247,7 +257,11 @@ class Info:
 
     def modules_of(self, child: Child) -> Modules:
         school = self.school_of(child)
-        return school.modules if school else Modules(frozenset(MODULES))
+        modules = school.modules if school else Modules(frozenset(MODULES))
+        return modules.only(OWN_PROFILE_MODULES) if child.own_profile else modules
+
+    def own_profile_gone(self, key: str) -> bool:
+        return is_own_key(key) and self.school(school_of_key(key)) is not None and all(child.key != key for child in self.children)
 
     @property
     def many_schools(self) -> bool:
@@ -590,6 +604,7 @@ class Event:
     teacher: str = ""
     substitution: bool | None = None
     moved: str = ""
+    shared_with: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Event:
@@ -612,6 +627,7 @@ class Event:
             teacher=str(data.get("teacher") or ""),
             substitution=bool(data["substitution"]) if "substitution" in data else None,
             moved=_move_direction(data.get("moved")),
+            shared_with=tuple(str(school) for school in data.get("shared_with") or ()),
         )
 
 
@@ -804,13 +820,15 @@ class RanzenpostApi:
         return State.from_json(await self._get(ROUTE_STATE, {"child": child_key}))
 
     async def events(
-        self, child_key: str, kind: str, start: date, end: date, school_id: str = "", purpose: str = ""
+        self, child_key: str, kind: str, start: date, end: date, school_id: str = "", purpose: str = "", accounts: str = ""
     ) -> list[Event]:
         params = {"child": child_key, "kind": kind, "start": start.isoformat(), "end": end.isoformat()}
         if school_id:
             params["school"] = school_id
         if purpose:
             params["purpose"] = purpose
+        if accounts:
+            params["accounts"] = accounts
         return [Event.from_json(item) for item in await self._get(ROUTE_EVENTS, params)]
 
     async def school(self, school_id: str) -> School:

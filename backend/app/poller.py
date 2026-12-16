@@ -18,6 +18,7 @@ from .iserv.timetable import time_table_refusal
 from .timetable_source import UNREADABLE as CHOSEN_UNREADABLE
 from .iserv.badges import MAIL_BADGE
 from .iserv.school_calendar import answered_at, carried_events, merge_events, poll_window
+from .own_profile import AccountUnconfirmed
 from .iserv.errors import (
     LOGIN_SESSION_KEY,
     LOGIN_TWOFACTOR_KEY,
@@ -52,6 +53,8 @@ from .store import (
     directory_key,
     edit,
     edit_config,
+    is_own_key,
+    own_profile_gone,
     rebase,
     split_child_key,
 )
@@ -238,6 +241,8 @@ def save_owned_config(store, config):
                 fresh[key] = config[key]
             else:
                 fresh.pop(key, None)
+        for key in [key for key in fresh.get("poll_state") or {} if own_profile_gone(fresh, split_child_key(key)[1])]:
+            fresh["poll_state"] = {name: value for name, value in fresh["poll_state"].items() if name != key}
 
     edit_config(store, change)
 
@@ -411,17 +416,25 @@ class Poller:
             now = int(self.clock())
 
             def change(snapshot):
-                if connection_known(self.store, connection_id):
+                if connection_known(self.store, connection_id) and not self._own_profile_gone(store, child_key):
                     self._store_feed_weeks(snapshot, child_key, weeks, now)
 
             edit(self.store, self.store.load_calendar_snapshot, self.store.save_calendar_snapshot, change)
         self._warm_holidays(store)
         return True
 
-    def _commit_snapshot(self, baseline, snapshot, connection_id=""):
+    @staticmethod
+    def _own_profile_gone(store, key):
+        if not is_own_key(key) or store is None:
+            return False
+        return own_profile_gone(store.load_config(), split_child_key(key)[1])
+
+    def _commit_snapshot(self, baseline, snapshot, connection_id="", store=None):
         def change(fresh):
             merged = rebase(fresh, baseline, snapshot, SNAPSHOT_FIELD_DEPTH)
             children = merged.get("children")
+            for key in [key for key in children or {} if split_child_key(key)[0] == connection_id and self._own_profile_gone(store, key)]:
+                children.pop(key)
             if connection_id and isinstance(children, dict) and not connection_known(self.store, connection_id):
                 merged["children"] = {
                     key: value for key, value in children.items() if split_child_key(key)[0] != connection_id
@@ -706,6 +719,11 @@ class Poller:
             logger.warning("poll school#%s child list unreadable, using the stored one: %s", connection_id, error_kind(error))
             return kept, {"module": "children", "error": str(error), "kind": error_kind(error)}
 
+    @staticmethod
+    def _has_own_profile(connection):
+        reader = getattr(connection, "own_profile", None)
+        return callable(reader) and reader() is not None
+
     def _poll_connection(self, connection, store, now_epoch, integration_active, many):
         connection_id = str(getattr(connection, "id", "") or "")
         config = store.load_config() if store is not None else {}
@@ -719,7 +737,7 @@ class Poller:
         summary = {}
         try:
             flags = self._registry(connection)["modules"]
-            needs_children = flags[modules.TIMETABLE] or flags[modules.ABSENCES]
+            needs_children = flags[modules.TIMETABLE] or flags[modules.ABSENCES] or self._has_own_profile(connection)
             children, child_event = self._children_for_poll(connection, connection_id) if needs_children else ([], None)
         except OutageError as error:
             return self._outage_connection(connection, connection_id, now_epoch, language, error)
@@ -764,7 +782,7 @@ class Poller:
             if integration_active:
                 known = {key for key, child_id, _ in keyed if child_id}
                 feed_children = set(feed_children) | known
-                absence_children = set(absence_children) | known
+                absence_children = {key for key in set(absence_children) | known if not is_own_key(key)}
             cleanup = self._can_clear_snapshot() and not (flags[modules.TIMETABLE] and flags[modules.ABSENCES])
             snapshot = (
                 self.store.load_calendar_snapshot()
@@ -780,6 +798,10 @@ class Poller:
                     timetable = connection.timetable(child_id)
                 except OutageError:
                     raise
+                except AccountUnconfirmed:
+                    logger.info("poll school#%s own timetable kept, the account listed no courses once", connection_id)
+                    events.append({"child_key": key, "module": "timetable", "state": "unconfirmed"})
+                    continue
                 except Exception as error:
                     if time_table_refusal(error):
                         events.append({"child_key": key, "module": "timetable", "state": CHILDREN_REFUSED})
@@ -957,7 +979,7 @@ class Poller:
             if flags[modules.ABSENCES] and self._poll_absences(connection, connection_id, snapshot, absence_children, children):
                 snapshot_dirty = True
             if snapshot_dirty and self.store is not None:
-                self._commit_snapshot(baseline, snapshot, connection_id)
+                self._commit_snapshot(baseline, snapshot, connection_id, store)
                 self._warm_holidays(store)
             for spec in SCHOOL_LISTS:
                 list_event = self._poll_school_list(connection, connection_id, flags[spec[0]], spec, poll_state, language, school)

@@ -1,3 +1,4 @@
+import json
 from html import escape
 from urllib.parse import quote, unquote, urlsplit
 
@@ -101,6 +102,11 @@ class FakeAccountSchool:
         self.import_ignored = False
         self.title_with_extension = False
         self.next_list = 50
+        self.rows_in_page = False
+        self.background_list = True
+        self.background_status = 200
+        self.background_login = False
+        self.background_extra = []
 
     def url(self, path):
         return self.base + path
@@ -149,6 +155,35 @@ class FakeAccountSchool:
             )
         return "".join(rows)
 
+    def background_list_answer(self, root, folder):
+        data = []
+        for entry in self.own.get(folder, []) if root == OWN_ROOT else self.groups.get(folder, []):
+            path = self._entry_path(root, folder, entry["name"])
+            day, clock = entry["date"].split(" ")
+            year, month, date = day.split("-")
+            data.append({
+                "id": "id-" + entry["name"],
+                "name": {
+                    "icon": "<span class='fa %s'></span>" % ("fa-folder" if entry["folder"] else "fa-file"),
+                    "link": path,
+                    "text": entry["name"],
+                    "order": entry["name"].casefold(),
+                    "selectable": True,
+                },
+                "size": {
+                    "display": "<button type='button' class='btn btn-link'>Berechnen</button>" if entry["folder"] else entry.get("size", ""),
+                    "order": 0 if entry["folder"] else len(entry.get("data", b"")),
+                },
+                "type": {"display": "Ordner" if entry["folder"] else entry.get("type", "Datei"), "id": "folder" if entry["folder"] else "file"},
+                "thumbnail": False,
+                "owner": "Fixture",
+                "date": {"display": "%s.%s.%s %s" % (date, month, year, clock), "order": "%sT%s:00+02:00" % (day, clock)},
+                "path": {"link": root, "text": "Files" if root == OWN_ROOT else "Groups"},
+            })
+        data.extend(self.background_extra)
+        payload = {"data": data, "writable": True, "breadcrumbs": [{"name": "Eigene", "url": "/iserv/file/-"}]}
+        return Answer(200, self.url(self._entry_path(root, folder, "")), json.dumps(payload), content_type="application/json")
+
     def file_page(self, root, folder, rows=None, query=""):
         tree = self.own if root == OWN_ROOT else self.groups
         listed = tree.get(folder, [])
@@ -175,13 +210,13 @@ class FakeAccountSchool:
         body = (
             "<ol class='breadcrumb'>%s</ol>%s%s"
             "<form class='form-inline' action='%s' method='post'>"
-            "<table id='files' class='table table-hover'><thead><tr>%s</tr></thead><tbody>%s</tbody></table>"
+            "<table id='files' class='table table-hover'><thead><tr>%s</tr></thead><tbody>%s</tbody><tfoot><tr><td colspan='9'></td></tr></tfoot></table>"
             "<button type='submit' name='form[delete]'>Löschen</button><button type='submit' name='form[confirm]'>OK</button>"
             "<select name='form[action]'>%s</select><select name='form[preview][size]'><option>1</option></select>"
             "<input type='hidden' name='form[path]' value='%s'><input type='hidden' name='form[current_search]' value=''>"
             "<input type='hidden' name='form[_token]' value='%s'></form>"
             "<a href='/iserv/file/-/Groups'>Gruppen</a><a href='/iserv/file/cloud'>Wolke</a><a href='/iserv/file/add/folder'>Neuer Ordner</a>"
-        ) % ("".join(crumbs), upload, search, escape(self._entry_path(root, folder, "")), heads, self.file_rows(root, folder, listed) if rows is None else rows, options, escape(location), TOKEN)
+        ) % ("".join(crumbs), upload, search, escape(self._entry_path(root, folder, "")), heads, (self.file_rows(root, folder, listed) if self.rows_in_page else "") if rows is None else rows, options, escape(location), TOKEN)
         return page("Dateien", body)
 
     def book_page(self, path, query):
@@ -242,7 +277,7 @@ class FakeAccountSchool:
         rows = "".join("<tr><td><a href='mailto:%s'>%s</a></td></tr>" % (escape(address), escape(address)) for address in entry["addresses"])
         return page(entry["title"], "<table class='table'><tbody>%s</tbody></table>" % rows)
 
-    def fetch(self, path, params=None):
+    def fetch(self, path, params=None, headers=None):
         self.fetched.append((path, dict(params or {})))
         parts = urlsplit(path)
         path = parts.path.rstrip("/") or parts.path
@@ -251,6 +286,14 @@ class FakeAccountSchool:
             folder = self._folder_key(path, root)
             if folder in self.broken_folders:
                 return Answer(200, self.url(path), page("Dateien", "<p>Bitte warten</p>"))
+            if folder in tree and (headers or {}).get("X-Requested-With") == "XMLHttpRequest":
+                if not self.background_list:
+                    return Answer(200, self.url(path), self.file_page(root, folder))
+                if self.background_login:
+                    return Answer(200, self.url("/iserv/auth/login"), page("Anmelden", ""), history=[302])
+                if self.background_status != 200:
+                    return Answer(self.background_status, self.url(path), page("Fehler", ""))
+                return self.background_list_answer(root, folder)
             if folder in tree:
                 return Answer(200, self.url(path), self.file_page(root, folder))
             return Answer(404, self.url(path), page("Nicht gefunden", ""))

@@ -9,6 +9,8 @@ from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
+FORM_NUMBER_LENGTH = 5
+
 from . import courses, holidays, integration, lockout, messages, modules, period_grid, requestlog, school_lists, signin_pause
 from .signin_pause import PAUSES
 from .store import (
@@ -24,10 +26,12 @@ from .store import (
     edit_secrets,
     edit_slot,
     host_of,
+    own_profile_gone,
     split_child_key,
 )
 from .absence_service import AbsenceService
 from .child_service import LETTERS_CHILD_PREFIX, SCHOOL_CACHE_SECONDS, ChildService, unknown_child
+from .own_profile import own_profile_refusal
 from .letter_service import LetterService
 from .mail_service import MailFile, MailNotOffered, MailService
 from .file_service import AccountModuleNotOffered, FileService
@@ -45,6 +49,7 @@ from .not_configured import ConnectionChangedError, NotConfiguredError
 from .attachments import attachment_dict, clean_filename
 from .failure import failure_cause
 from .identifiers import as_int
+from .shared_events import once_per_school
 from .sorting import folder_sort_key, published_sort_key, child_sort_key
 from .iserv.client import IServClient
 from .iserv.children import CHILD_PAGE_FORBIDDEN_KEY
@@ -221,6 +226,9 @@ class ConnectionService:
     def stored_children(self):
         return self._child_service.stored_children()
 
+    def own_profile(self):
+        return self._child_service.own_profile()
+
     def authorized_child(self, child_id):
         return self._child_service.authorized_child(child_id)
 
@@ -348,6 +356,7 @@ class ConnectionService:
         self._modules_recheck_at = now
         self._refusals.clear()
         self._calendar_refusals.clear()
+        self._child_service.look_for_own_profile_again()
         registry = self.refresh_modules()
         return messages.result(True, MODULES_RECHECKED_KEY, modules=registry)
 
@@ -394,9 +403,11 @@ class ConnectionService:
         return self._messenger().search_teachers(query)
 
     def messenger_teacher_room_children(self):
-        return self._messenger().teacher_room_children()
+        offered = self._messenger().teacher_room_children()
+        return dict(offered, children=self._without_own_profile(offered.get("children")))
 
     def messenger_create_teacher_room(self, teacher, child_ids, add_other_parents):
+        self._refuse_own_profile(*(child_ids or []))
         return self._messenger().create_teacher_room(teacher, child_ids, add_other_parents)
 
     def messenger_unread_pulse(self):
@@ -848,6 +859,20 @@ class ConnectionService:
 
         return {"seen": len(edit_slot(self.store, "seen", change)["pinboard"])}
 
+    def _refuse_own_profile(self, *named):
+        if any(self._child_service.names_own_profile(value) for value in named):
+            logger.info("school#%s refused, the account's own profile only has a timetable", self.id)
+            raise own_profile_refusal()
+
+    def _without_own_profile(self, offered):
+        if self.own_profile() is None:
+            return offered
+        return [entry for entry in offered or [] if not self._child_service.names_own_profile(entry.get("id"))]
+
+    def _letters_naming(self, *named):
+        self._refuse_own_profile(*named)
+        return self._letters()
+
     def _letters(self):
         return self._letter_service
 
@@ -855,28 +880,28 @@ class ConnectionService:
         return self._letters().letters(tab)
 
     def mark_letters_read(self, keys=None, mark_all=False):
-        return self._letters().mark_letters_read(keys, mark_all)
+        return self._letters_naming(*(keys or [])).mark_letters_read(keys, mark_all)
 
     def letter_detail(self, letter_id, recipient_id):
-        return self._letters().letter_detail(letter_id, recipient_id)
+        return self._letters_naming(letter_id, recipient_id).letter_detail(letter_id, recipient_id)
 
     def confirm_letter(self, letter_id, recipient_id, text=None, choices=None):
-        return self._letters().confirm_letter(letter_id, recipient_id, text, choices)
+        return self._letters_naming(letter_id, recipient_id).confirm_letter(letter_id, recipient_id, text, choices)
 
     def answer_form(self, letter_id, recipient_id):
-        return self._letters().answer_form(letter_id, recipient_id)
+        return self._letters_naming(letter_id, recipient_id).answer_form(letter_id, recipient_id)
 
     def edit_answer(self, letter_id, recipient_id, text=None, choices=None):
-        return self._letters().edit_answer(letter_id, recipient_id, text, choices)
+        return self._letters_naming(letter_id, recipient_id).edit_answer(letter_id, recipient_id, text, choices)
 
     def reply_to_letter(self, letter_id, recipient_id, text, request_id, confirmed=False):
-        return self._letters().reply_to_letter(letter_id, recipient_id, text, request_id, confirmed)
+        return self._letters_naming(letter_id, recipient_id).reply_to_letter(letter_id, recipient_id, text, request_id, confirmed)
 
     def archive_letter(self, letter_id, recipient_id):
-        return self._letters().archive_letter(letter_id, recipient_id)
+        return self._letters_naming(letter_id, recipient_id).archive_letter(letter_id, recipient_id)
 
     def restore_letter(self, letter_id, recipient_id):
-        return self._letters().restore_letter(letter_id, recipient_id)
+        return self._letters_naming(letter_id, recipient_id).restore_letter(letter_id, recipient_id)
 
     def letter_attachment(self, attachment_id):
         return self._letters().letter_attachment(attachment_id)
@@ -1078,9 +1103,14 @@ class ConnectionService:
         return self._conference_service.page(page)
 
     def submit_conference_form(self, page, form, check, submit, values, request_id="", confirmed=False):
+        for value in values.values() if isinstance(values, dict) else ():
+            listed = value if isinstance(value, list) else [value]
+            self._refuse_own_profile(*(item for item in listed if len(str(item).strip()) >= FORM_NUMBER_LENGTH))
         return self._conference_service.submit(page, form, check, submit, values, request_id, confirmed)
 
     def submit_conference_booking(self, page, action, values, request_id="", confirmed=False):
+        named = values.get("children") if isinstance(values, dict) else None
+        self._refuse_own_profile(*(named if isinstance(named, list) else []))
         return self._conference_service.submit_booking(page, action, values, request_id, confirmed)
 
     def timetable_available(self):
@@ -1093,7 +1123,10 @@ class ConnectionService:
             return self._absence_service
 
     def absences_overview(self):
-        return self._absences().absences_overview()
+        overview = self._absences().absences_overview()
+        if isinstance(overview, dict) and "children" in overview:
+            overview["children"] = self._without_own_profile(overview["children"])
+        return overview
 
     def older_absence_form(self):
         return self._absences().older_absence_form()
@@ -1114,9 +1147,11 @@ class ConnectionService:
         return self._absences().older_absence_export()
 
     def report_absence(self, payload, attachments=None):
+        self._refuse_own_profile(payload.get("student_id"))
         return self._absences().report_absence(payload, attachments)
 
     def delete_absence(self, payload):
+        self._refuse_own_profile(payload.get("student_id"))
         return self._absences().delete_absence(payload)
 
     def sick_note_pdf(self, sick_note_id):
@@ -1151,7 +1186,12 @@ class ConnectionService:
         if payload.get("week_offset") == 0:
             lessons = shown.get("lessons") or []
             vacations = payload.get("vacations") or []
-            edit_config(self.store, lambda current: current.update(period_grid.merge_profile(current, str(child_id), lessons, vacations)))
+
+            def learn(current):
+                if not own_profile_gone(current, child_id):
+                    current.update(period_grid.merge_profile(current, str(child_id), lessons, vacations))
+
+            edit_config(self.store, learn)
         return shown
 
     def timetable_courses(self, child_id, reference=None):
@@ -1169,7 +1209,13 @@ class ConnectionService:
         value = None if chosen is None else {"chosen": chosen, "known": known}
         if value is not None and confirmed_empty:
             value[courses.CONFIRMED_EMPTY_KEY] = True
-        config = edit_config(self.store, lambda current: current.update(courses.with_filter(current, child_id, value)))
+
+        def change(current):
+            if own_profile_gone(current, child_id):
+                raise unknown_child()
+            current.update(courses.with_filter(current, child_id, value))
+
+        config = edit_config(self.store, change)
         stored = courses.filter_of(config, child_id)
         key = COURSES_SAVED_KEY if stored is not None else COURSES_RESET_KEY
         return messages.result(True, key, chosen=len(stored["chosen"]) if stored else 0)
@@ -1590,7 +1636,9 @@ class IServService:
             raise NotConfiguredError("no school connected")
         stored = self.store.load_calendar_snapshot().get("schools")
         stored = stored if isinstance(stored, dict) else {}
-        entries = []
+        named = {connection.id: connection for connection in connections}
+        hosts = {entry["id"]: host_of(entry.get("school_url")).casefold() for entry in self.store.connections()}
+        groups = []
         unavailable = []
         for connection in connections:
             if not connection.module_available(modules.CALENDAR):
@@ -1607,9 +1655,13 @@ class IServService:
                     logger.info("school#%s calendar not read before its first poll: %s", connection.id, failure_cause(error))
                     unavailable.append(connection.id)
                     continue
-            for event in kept:
-                if isinstance(event, dict) and _event_in_window(event, today, last):
-                    entries.append(self.annotate(connection, dict(event)))
+            shown = [event for event in kept if isinstance(event, dict) and _event_in_window(event, today, last)]
+            groups.append((connection.id, hosts.get(connection.id, ""), shown))
+        entries = [
+            self.annotate(named[connection_id], event)
+            for connection_id, events in once_per_school(groups).items()
+            for event in events
+        ]
         entries.sort(key=lambda event: (event.get("start") or "", event.get("title") or ""))
         return {"events": entries, "unavailable": unavailable}
 

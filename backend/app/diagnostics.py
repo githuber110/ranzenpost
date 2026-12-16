@@ -24,6 +24,8 @@ from .pathpattern import MATRIX_ROOM, ROOM_MARK
 from .reportmail import mail_lines
 from .reportcrawl import (
     CrawlBudget,
+    REPORT_SECONDS,
+    REPORT_TOTAL_SECONDS,
     capped_module,
     linked_rows,
     account_api_lines,
@@ -53,7 +55,7 @@ from .reportfacts import (
 )
 from .requestlog import messenger_sync_lines, slow_request_lines
 from .scriptscan import SCRIPT_ROOT, change_type_label_line, change_type_labels, script_sources
-from .store import host_of
+from .store import host_of, linked_children
 from .timetable_source import SCHOOL_APP_SOURCE, SOURCE_KEY, matching_option, stored_choice
 from .valueshape import table_cell
 from .versions import pending_updates
@@ -257,6 +259,13 @@ def redact(text, words):
 GENERIC = Redactor()
 
 
+CHILD_ID = re.compile(r"\bchild#(?!~)(\S*[^\s.,:;)\]'\"])")
+
+
+def without_child_numbers(line):
+    return CHILD_ID.sub(lambda match: "child#~" + namebook.short_label(match.group(1)), line)
+
+
 def scrub_line(line):
     return namebook.scrub(GENERIC(line))
 
@@ -410,6 +419,13 @@ def _covered_status(entry, older):
     return STATUS_COVERED
 
 
+def absences_source_fact(registry):
+    page = (registry["probes"].get(modules.SCHOOL_APP_ABSENCE_PAGE) or {}).get("status")
+    waiting = (registry.get(modules.CHOICE_FIELD) or {}).get("pending")
+    fact = "%s, school app page %s" % (modules.absence_choice(registry), "not asked" if page is None else page or "no answer")
+    return fact + (", waiting to confirm %s" % waiting if waiting else "")
+
+
 def module_rows(registry):
     rows = []
     older = modules.older_absences(registry)
@@ -419,7 +435,7 @@ def module_rows(registry):
         else:
             probe = registry["probes"].get(name)
             status = STATUS_SUPPORTED if registry["modules"][name] else STATUS_MISSING
-            if name == modules.ABSENCES and older:
+            if name == modules.ABSENCES and older and not modules.school_app_absences(registry):
                 status = STATUS_MISSING
             if probe and probe.get("verdict") == modules.UNKNOWN and probe.get("status") == 0:
                 status = STATUS_ERROR
@@ -773,7 +789,10 @@ def school_section(index, connection, structure, today, module="", budget=None):
     has_2fa = stored_secret or bool(server_2fa)
     guardian = (me or {}).get("is_guardian") if me else None
     lines = ["## School %d" % index]
-    lines.append("- Children: %d" % len([child for child in config.get("children") or [] if isinstance(child, dict)]))
+    stored = [child for child in config.get("children") or [] if isinstance(child, dict)]
+    children = linked_children(stored)
+    lines.append("- Children: %d" % len(children))
+    lines.append("- Own profile of the account: %s" % _yes_no(len(stored) > len(children)))
     lines.append("- Account: 2fa=%s guardian=%s" % (_yes_no(has_2fa), _yes_no(guardian)))
     lines.append("- Account roles: %s" % account_roles_fact(me))
     lines.append("- Two-factor: has_2fa=%s, totp stored=%s, IServ says=%s" % (_yes_no(has_2fa), _yes_no(stored_secret), _yes_no(server_2fa)))
@@ -784,6 +803,7 @@ def school_section(index, connection, structure, today, module="", budget=None):
     rows = module_rows(registry)
     lines.append("- Timetable source: %s" % timetable_source_fact(config, registry))
     lines.append("- Timetable source chosen: %s" % stored_choice(config))
+    lines.append("- Absences source: %s" % absences_source_fact(registry))
     lines.append("### Modules")
     lines.append(TABLE_HEAD)
     lines.append(TABLE_RULE)
@@ -791,11 +811,11 @@ def school_section(index, connection, structure, today, module="", budget=None):
         lines.append(_module_row(row["name"], row["slug"], row["edition"], row["status"], row["probe"]))
     lines.extend(history_lines(connection))
     fetcher = ReportFetcher(client, budget) if structure and callable(getattr(client, "fetch", None)) else None
-    lines.extend(children_lines(fetcher, config))
+    lines.extend(children_lines(fetcher, dict(config, children=children)))
     if structure:
-        lines.extend(school_app_query_lines(fetcher, config, today, time_table_status(rows)))
+        lines.extend(school_app_query_lines(fetcher, dict(config, children=children), today, time_table_status(rows)))
         if any(row["slug"] == OLDER_ABSENCE_SLUG for row in rows):
-            lines.extend(absence_evidence_lines(fetcher, today, [child for child in config.get("children") or [] if isinstance(child, dict)]))
+            lines.extend(absence_evidence_lines(fetcher, today, children))
         lines.extend(letters_summary_lines(fetcher))
         lines.extend(letter_reply_form_lines(connection.store))
         start = start_page_links(fetcher) if fetcher is not None else None
@@ -818,10 +838,10 @@ def school_section(index, connection, structure, today, module="", budget=None):
             chosen = base + always[:MAX_UNKNOWN_STRUCTURE_ROWS]
             chosen.sort(key=lambda row: FIRST_STRUCTURE_SLUGS.index(row["slug"]) if row["slug"] in FIRST_STRUCTURE_SLUGS else len(FIRST_STRUCTURE_SLUGS))
             cache = {}
-            child_id = _own_child_id(config)
-            listed = _listed_count(connection, config.get("children")) if any(row["slug"] == TIME_TABLE_SLUG for row in chosen) else None
+            child_id = _own_child_id(dict(config, children=children))
+            listed = _listed_count(connection, children) if any(row["slug"] == TIME_TABLE_SLUG for row in chosen) else None
             for row in chosen:
-                lines.extend(page_structure(fetcher, row, today, cache, child_id, config.get("children"), listed, nav_paths))
+                lines.extend(page_structure(fetcher, row, today, cache, child_id, children, listed, nav_paths))
                 if row["slug"] == EXERCISE_SLUG:
                     lines.extend(task_detail_lines(getattr(connection, "store", None), getattr(connection, "id", "")))
     return lines, words
@@ -890,7 +910,7 @@ def integration_lines(app_version, loaded, installed, unversioned=False, active=
 
 
 def _log_lines(log_lines):
-    return list(log_lines) if log_lines is not None else logfile.lines()
+    return [without_child_numbers(line) for line in (log_lines if log_lines is not None else logfile.lines())]
 
 
 def log_section(log, in_bundle=False):
@@ -919,6 +939,10 @@ def _learn_store(book, service):
         book.learn_store(store)
     except Exception:
         logger.debug("the name book could not read the store", exc_info=True)
+
+
+def school_seconds(left, schools):
+    return min(REPORT_SECONDS, max(0, left) / schools)
 
 
 def report_parts(service, structure=True, log_lines=None, clock=time.time, versions=None, module="", in_bundle=False, book=None):
@@ -950,9 +974,10 @@ def report_parts(service, structure=True, log_lines=None, clock=time.time, versi
     lines.append("## Schools")
     lines.append("- Schools: %d" % len(connections))
     words = RedactionWords()
-    budget = CrawlBudget()
+    deadline = time.monotonic() + REPORT_TOTAL_SECONDS
     for index, connection in enumerate(connections, 1):
         lines.append("")
+        budget = CrawlBudget(seconds=school_seconds(deadline - time.monotonic(), len(connections) - index + 1))
         section, school_words = school_section(index, connection, structure, today, module, budget)
         lines.extend(section)
         words.extend(school_words)

@@ -6,12 +6,13 @@ from collections import namedtuple
 from .child_service import connection_marker
 from .iserv.dsa import REFUSED_STATUSES, SCHOOL_APP_EXPIRED_KEY, name_words, parse_period_slots
 from .iserv.dsa_substitutions import NOT_ASKED, NOT_UNDERSTOOD, REGULAR_UNREAD, TOO_DIFFERENT, describe
+from .iserv.dsa_timetable import parse_current_timetable
 from .iserv.errors import DataError, LoginError, OutageError, TwoFactorError
 from .refusals import REFUSAL_SECONDS
 from .iserv.timetable import TIME_TABLE_SOURCE, TIMETABLE_SHAPE_KEY, display_rows, time_table_refusal
 from .pageshape import visible_text
 from .vocabulary import known_error_word
-from .store import edit_config
+from .store import edit_config, is_own_profile
 
 logger = logging.getLogger(__name__)
 
@@ -250,7 +251,16 @@ class TimetableSources:
         week.vacations = vacations
         return Reading(week, TIME_TABLE_SOURCE, slots)
 
+    def _own_reading(self, child_id, child, target):
+        raw_slots = self._slots()
+        slots = parse_period_slots(raw_slots) if raw_slots is not None else None
+        course_ids = child.get("course_ids")
+        week = self._school_week(target, course_ids, child_id) if course_ids else parse_current_timetable({}, target)
+        return Reading(week, SCHOOL_APP_SOURCE, slots)
+
     def read(self, child_id, child, target, compare=False):
+        if is_own_profile(child):
+            return self._own_reading(child_id, child, target)
         course_ids = (child or {}).get("course_ids")
         if not course_ids:
             client = self.connection._session()

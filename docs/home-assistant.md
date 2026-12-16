@@ -18,6 +18,8 @@ The integration creates one device per school and one per child. Entity IDs use 
 
 ### Per child
 
+An account without a linked child that has its own timetable in IServ gets a device like a child, with the entities for lessons, exams, own entries and timetable changes. It has none for letters, posts and absences; unread letters and posts stay on the device of the school. Accounts with a teacher role do not get this device. When a child is linked later, the integration removes this device and its entities and adds those of the child.
+
 | Entity | What it holds | Attributes |
 | --- | --- | --- |
 | `calendar.ranzenpost_mia_lessons` | Lessons, with substitutions and cancellations | The next lesson: `summary`, `start`, `end`, `subject`, `subject_code`, `name`, `kind` |
@@ -47,7 +49,7 @@ Each school adds its own device. With several schools, the school's name joins t
 | Entity | What it holds | Attributes |
 | --- | --- | --- |
 | `calendar.ranzenpost_school_holidays` | School holidays and public holidays | The next holiday: `summary`, `start`, `end`, `subject`, `subject_code`, `name`, `kind` |
-| `calendar.ranzenpost_school_school_events` | Events from the school calendar, only when the school offers the calendar module | The next event: `summary`, `start`, `end`, `subject`, `subject_code`, `name`, `kind` |
+| `calendar.ranzenpost_school_school_events` | Events from the school calendar, only when the school offers the calendar module. With several accounts of one school, an event they share is only in the calendar of the first account that has it. An account whose calendar is disabled in Home Assistant does not count | The next event: `summary`, `start`, `end`, `subject`, `subject_code`, `name`, `kind` |
 | `sensor.ranzenpost_school_next_holiday` | The name of the next school holidays | `start`, `end`, `days_until` |
 | `sensor.ranzenpost_school_next_free_day` | The name of the next day off, school holidays or a public holiday | `start`, `end`, `days_until` |
 | `sensor.ranzenpost_school_next_conference` | The date of the next parent-teacher conference | `date`, `title`, `details`, `days_until` |

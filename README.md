@@ -120,7 +120,7 @@ The week per child, with substitutions and cancellations marked, never dropped. 
 
 All four IServ types: sick note, leave request, deregistration from bus, lunch or kindergarten, and day-care deregistration. Your school's rules are honoured: the cut-off time for a same-day sick note, the minimum notice for a leave request, the mandatory fields, and whether single lessons can be reported. Leave requests can carry attachments. A sick note can be saved or printed as a PDF, and the school's phone numbers are one tap away.
 
-Schools that still use IServ's older absence page work too. Report an absence with attachments, read the change log, export the list and withdraw an entry, all in the app.
+Schools that still use IServ's older absence page work too, including when the Schul-App answers but refuses its absence page. What you sent through the Schul-App before stays in the list. Report an absence with attachments, read the change log, export the list and withdraw an entry, all in the app.
 
 ### Letters, noticeboard and chat
 
@@ -150,11 +150,11 @@ Accounts with files see their own files and their group folders, open folders, s
 
 ### Several schools
 
-Each school or account keeps its own login, children, names and lesson times. Letters and posts merge into one feed with a school chip on every row and a filter per school. Children are ordered by first name across schools. A school whose login fails is flagged on its own while the others keep working. A school that lists no children for your account still brings its letters, posts and chat. Where no child decides the school, for example in teacher search, the app asks which school you mean.
+Each school or account keeps its own login, children, names and lesson times. Letters and posts merge into one feed with a school chip on every row and a filter per school. Children are ordered by first name across schools. A school whose login fails is flagged on its own while the others keep working. A school that lists no children for your account still brings its letters, posts and chat. If such an account has a timetable of its own in IServ, for example the account of a student or a school companion, it appears as its own profile with timetable and substitutions. Accounts with a teacher role do not get this profile. Everything else the account sees stays as it is, only the profile itself has no sick notes, absences or letters. As soon as a child is linked, the child takes its place. Where no child decides the school, for example in teacher search, the app asks which school you mean.
 
 ### The lessons in your phone's calendar
 
-A feed per child that your calendar app subscribes to: lessons, school holidays, public holidays, marked exams, approved absences, your own entries and the school's events, each switchable. An account without a linked profile gets a feed per school with holidays and school events. Link or QR code. The link can be renewed or deleted at any time.
+A feed per child that your calendar app subscribes to: lessons, school holidays, public holidays, marked exams, approved absences, your own entries and the school's events, each switchable. An account without a linked profile gets a feed per school with holidays and school events, and a timetable feed as well if it has its own timetable. Link or QR code. The link can be renewed or deleted at any time.
 
 The feed is served on a second port, 8100, which is **off by default**. Switch it on under **Settings, Apps, Ranzenpost (IServ), Configuration, Network**. Whoever has the link sees that child's timetable, so treat the link as the secret. Nabu Casa remote access does not forward app ports, so outside your home network the feed needs your own remote access or a VPN.
 
@@ -234,7 +234,7 @@ blocks:
 
 The integration creates one device per school and one per child. Entity IDs use the first name, for example `sensor.ranzenpost_mia_next_lesson`. Entities exist only for the modules your school has.
 
-- **Per child:** calendars for lessons, exams, absences and own entries. Sensors for the current and next lesson, the end of school, the next school day, changes today, the next exam, unread letters and posts, and open absences. Two binary sensors, `school_day_today` and `timetable_changed_today`. One event that fires on a substitution, cancellation or room change.
+- **Per child:** calendars for lessons, exams, absences and own entries. Sensors for the current and next lesson, the end of school, the next school day, changes today, the next exam, unread letters and posts, and open absences. Two binary sensors, `school_day_today` and `timetable_changed_today`. One event that fires on a substitution, cancellation or room change. An account with its own timetable and no linked child gets all of this except letters, posts and absences.
 - **Per school:** calendars for holidays and school events. Sensors for the next holiday, the next free day, the next parent-teacher conference, unread letters, posts and emails, open tasks, news, unread forum posts, texts and the connection. Open to-dos, print jobs, course selections, video rooms and polls when your school offers them.
 
 In the automation editor, pick a child's device for triggers such as **Timetable changed**, **Lesson cancelled** or **New letter**, and for conditions such as **Is a school day**. No YAML needed. The integration asks the app every 60 seconds and never talks to IServ itself.

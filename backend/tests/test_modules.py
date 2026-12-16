@@ -390,9 +390,9 @@ def test_detect_marks_every_module_from_its_probe():
 def test_detect_probes_each_module_once_with_the_lightweight_parameters():
     fetch = all_available()
     modules.detect(START_PAGE, fetch, None, clock=lambda: 1_788_000_000)
-    expected = [modules.probes_of(name, date(2026, 8, 29))[0] for name in MODULES]
+    expected = [modules.probes_of(name, date(2026, 8, 29))[0] for name in MODULES] + [(modules.SCHOOL_APP_ABSENCE_PAGE_PATH, None)]
     assert sorted(fetch.calls, key=str) == sorted(expected, key=str)
-    assert len(fetch.calls) == len(MODULES)
+    assert len(fetch.calls) == len(MODULES) + 1
 
 
 def test_a_network_error_keeps_the_last_known_state():

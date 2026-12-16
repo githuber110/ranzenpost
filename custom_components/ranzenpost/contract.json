@@ -21,7 +21,8 @@
         "start",
         "end",
         "school",
-        "purpose"
+        "purpose",
+        "accounts"
       ]
     },
     "/api/integration/school": {
@@ -136,6 +137,10 @@
         },
         "class_name": {
           "type": "string"
+        },
+        "own_profile": {
+          "type": "boolean",
+          "description": "True for the signed-in account itself, which has a timetable of its own and no linked child. It carries only timetable data, never letters, posts or absences."
         }
       },
       "additionalProperties": false
@@ -879,6 +884,11 @@
         "moved": {
           "$ref": "#/$defs/moveDirection",
           "description": "The side of a move for a lesson: away for the lesson that moves elsewhere, here for its new place, empty otherwise. Older apps leave it out."
+        },
+        "shared_with": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The ids of the other accounts of the same school that hold this school event too and leave it out of their own answer. Older apps leave it out."
         }
       },
       "additionalProperties": false,

@@ -9,7 +9,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.ranzenpost.const import DOMAIN
 
-from . import CHILD_1, CHILD_2, SCHOOL, fixture, mock_addon, route, setup_entry
+from . import CHILD_1, CHILD_2, SCHOOL, find_device, fixture, mock_addon, route, setup_entry
 
 ALEX = "sensor.ranzenpost_alex"
 KIM = "sensor.ranzenpost_kim"
@@ -291,7 +291,7 @@ async def _run_holiday_region_holidays_calendar(hass, aioclient_mock, frozen_now
 async def _run_school_short_name_device_name(hass, aioclient_mock, frozen_now, hass_client):
     entry = await setup_entry(hass, aioclient_mock)
     registry = dr.async_get(hass)
-    device = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    device = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
     assert device is not None
     assert device.name == "Ranzenpost Sample School"
 
@@ -299,7 +299,7 @@ async def _run_school_short_name_device_name(hass, aioclient_mock, frozen_now, h
     info["schools"][0]["name"] = "Renamed School"
     await _poll_with(hass, aioclient_mock, frozen_now, info=info)
 
-    device = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    device = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
     assert device.name == "Ranzenpost Renamed School"
 
 

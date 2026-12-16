@@ -670,7 +670,7 @@ let teacherSearchAbort = null;
 
 function teacherRoomEntry(className) {
   const data = state.messengerRooms;
-  if (!data || data.error || !data.can_write_to_teacher || noChildren()) return null;
+  if (!data || data.error || !data.can_write_to_teacher || noLinkedChildren()) return null;
   return el("button", { class: className, type: "button", onclick: startTeacherRoom }, [
     icon("plus", 16),
     el("span", {}, t("messenger.create.action")),

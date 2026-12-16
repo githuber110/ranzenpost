@@ -117,3 +117,11 @@ async def setup_entry(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
+
+
+def find_device(registry, identifier: tuple[str, str]):
+    if not hasattr(registry, "async_get_devices"):
+        return registry.async_get_device(identifiers={identifier})
+    found = registry.async_get_devices(identifiers={identifier})
+    assert len(found) <= 1
+    return found[0] if found else None

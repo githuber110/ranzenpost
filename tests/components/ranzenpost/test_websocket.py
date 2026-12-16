@@ -4,7 +4,7 @@ from homeassistant.helpers import device_registry as dr
 
 from custom_components.ranzenpost.const import CONF_CHILDREN, CONF_SCAN_INTERVAL, DOMAIN
 
-from . import CHILD_1, CHILD_2, SCHOOL, fixture, mock_addon, route, setup_entry
+from . import CHILD_1, CHILD_2, SCHOOL, find_device, fixture, mock_addon, route, setup_entry
 from .test_modules import info_with
 
 WS_TYPE = f"{DOMAIN}/own_entries"
@@ -12,11 +12,11 @@ WEEK = {"start": "2026-09-01", "end": "2026-09-05"}
 
 
 def child_device(hass, entry, child_key):
-    return dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{child_key}")})
+    return find_device(dr.async_get(hass), (DOMAIN, f"child:{entry.entry_id}:{child_key}"))
 
 
 def school_device(hass, entry):
-    return dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    return find_device(dr.async_get(hass), (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
 
 
 def own_calls(aioclient_mock):

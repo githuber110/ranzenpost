@@ -177,17 +177,17 @@ class EventCache:
     def __init__(self, api: RanzenpostApi, ttl: timedelta = EVENT_CACHE_TTL) -> None:
         self._api = api
         self._ttl = ttl
-        self._entries: dict[tuple[str, str, str, date, date, str], tuple[float, list[Event]]] = {}
+        self._entries: dict[tuple[str, str, str, date, date, str, str], tuple[float, list[Event]]] = {}
 
     async def events(
-        self, child_key: str, kind: str, start: date, end: date, school_id: str = "", purpose: str = ""
+        self, child_key: str, kind: str, start: date, end: date, school_id: str = "", purpose: str = "", accounts: str = ""
     ) -> list[Event]:
-        key = (child_key, school_id, kind, start, end, purpose)
+        key = (child_key, school_id, kind, start, end, purpose, accounts)
         now = dt_util.utcnow().timestamp()
         cached = self._entries.get(key)
         if cached is not None and now - cached[0] < self._ttl.total_seconds():
             return cached[1]
-        events = await self._api.events(child_key, kind, start, end, school_id, purpose)
+        events = await self._api.events(child_key, kind, start, end, school_id, purpose, accounts)
         ttl = self._ttl.total_seconds()
         self._entries = {other: hit for other, hit in self._entries.items() if now - hit[0] < ttl}
         self._entries[key] = (now, events)

@@ -204,7 +204,7 @@ def test_every_refresh_reads_the_start_page_and_probes_every_module(tmp_path):
     service, _, holder = make(tmp_path)
     service.check_connection()
     probes = len(holder["client"].calls)
-    assert probes == 1 + len(modules.MODULES)
+    assert probes == 1 + len(modules.MODULES) + 1
     service.refresh_modules()
     refused = sum(1 for name in modules.MODULES if service._refusals.refused(("module", name)))
     assert len(holder["client"].calls) == 2 * probes - refused

@@ -281,6 +281,7 @@ def register_integration_routes(app, service, store, holiday_calendar, access, r
         end: str = "",
         school: str = "",
         purpose: str = integration.PURPOSE_CALENDAR,
+        accounts: str = "",
     ):
         refusal = denied(request)
         if refusal is not None:
@@ -302,7 +303,8 @@ def register_integration_routes(app, service, store, holiday_calendar, access, r
         if child and not integration.has_snapshot(store, child):
             access.warm_once(child, warm)
         return integration.build_events(
-            store, holiday_calendar, child, kind, window[0], window[1], now, school_id=school, purpose=purpose
+            store, holiday_calendar, child, kind, window[0], window[1], now, school_id=school, purpose=purpose,
+            accounts=frozenset(name for name in accounts.split(",") if name),
         )
 
     @app.get(ROUTE_SCHOOL)

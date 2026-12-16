@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from homeassistant.components.calendar import DOMAIN as CALENDAR_DOMAIN
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
@@ -26,13 +27,14 @@ from .const import (
     ERROR_CALENDAR_UNAVAILABLE,
     EVENT_KIND_NOTICE,
     KIND_HOLIDAYS,
+    KIND_SCHOOL_EVENTS,
     MAX_EVENT_RANGE_DAYS,
     OPT_IN_CALENDAR_KINDS,
     SCHOOL_CALENDAR_MODULES,
     UPCOMING_WINDOW_DAYS,
 )
 from .coordinator import RanzenpostConfigEntry, RanzenpostCoordinator, selected_children
-from .entity import RanzenpostChildEntity, RanzenpostSchoolEntity
+from .entity import RanzenpostChildEntity, RanzenpostSchoolEntity, school_unique_id
 
 PARALLEL_UPDATES = 0
 
@@ -75,6 +77,7 @@ class RanzenpostCalendarEvent(CalendarEvent):
     teacher: str = ""
     substitution: bool | None = None
     moved: str = ""
+    shared_with: list[str] = field(default_factory=list)
 
 
 def to_calendar_event(event: Event) -> RanzenpostCalendarEvent:
@@ -94,6 +97,7 @@ def to_calendar_event(event: Event) -> RanzenpostCalendarEvent:
         teacher=event.teacher,
         substitution=event.substitution,
         moved=event.moved,
+        shared_with=list(event.shared_with),
     )
 
 
@@ -143,6 +147,9 @@ class RanzenpostCalendarMixin(CalendarEntity):
     def _init_calendar(self) -> None:
         self._upcoming: list[Event] = []
 
+    def _accounts(self) -> str:
+        return ""
+
     @property
     def event(self) -> CalendarEvent | None:
         upcoming = _upcoming_event(self._upcoming, dt_util.utcnow())
@@ -157,7 +164,7 @@ class RanzenpostCalendarMixin(CalendarEntity):
         first = dt_util.as_utc(start_date).astimezone(zone).date()
         last = min(dt_util.as_utc(end_date).astimezone(zone).date(), first + timedelta(days=MAX_EVENT_RANGE_DAYS))
         try:
-            events = await self.coordinator.events.events(self.child_key, self.kind, first, last, self.school_query)
+            events = await self.coordinator.events.events(self.child_key, self.kind, first, last, self.school_query, accounts=self._accounts())
         except (RanzenpostError, KeyError, TypeError, ValueError) as err:
             _LOGGER.warning("the %s events of %s could not be read: %s", self.kind, self.entity_id, err)
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key=ERROR_CALENDAR_UNAVAILABLE) from err
@@ -186,7 +193,7 @@ class RanzenpostCalendarMixin(CalendarEntity):
         today = dt_util.now(self.coordinator.time_zone).date()
         try:
             self._upcoming = await self.coordinator.events.events(
-                self.child_key, self.kind, today, today + timedelta(days=UPCOMING_WINDOW_DAYS), self.school_query
+                self.child_key, self.kind, today, today + timedelta(days=UPCOMING_WINDOW_DAYS), self.school_query, accounts=self._accounts()
             )
         except (RanzenpostError, KeyError, TypeError, ValueError) as err:
             _LOGGER.debug("the upcoming events for %s could not be refreshed: %s", self.entity_id, err)
@@ -209,3 +216,18 @@ class RanzenpostSchoolCalendar(RanzenpostCalendarMixin, RanzenpostSchoolEntity):
         self.school_query = school.id
         self.kind = kind
         self._init_calendar()
+
+    def _accounts(self) -> str:
+        if self.kind != KIND_SCHOOL_EVENTS:
+            return ""
+        entry_id = self.coordinator.config_entry.entry_id
+        return ",".join(
+            school.id for school in self.coordinator.data.info.schools if school_calendar_active(self.hass, entry_id, school)
+        )
+
+
+def school_calendar_active(hass: HomeAssistant, entry_id: str, school: SchoolInfo) -> bool:
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(CALENDAR_DOMAIN, DOMAIN, school_unique_id(entry_id, school.id, KIND_SCHOOL_EVENTS))
+    listed = registry.async_get(entity_id) if entity_id else None
+    return listed is not None and listed.disabled_by is None and school.modules.has(SCHOOL_CALENDAR_MODULES[KIND_SCHOOL_EVENTS])

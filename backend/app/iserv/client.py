@@ -401,7 +401,7 @@ class IServClient:
     def __init__(self, base_url, session=None, timeout=30):
         self.base_url = base_url.rstrip("/")
         self.session = requestlog.install(session or requests.Session(), urlparse(self.base_url).hostname or "")
-        self.session.headers.setdefault("User-Agent", "ranzenpost/2611.3.1")
+        self.session.headers.setdefault("User-Agent", "ranzenpost/2612.1.0")
         self.timeout = timeout
         self.username = ""
         self.login_page = ""
@@ -481,7 +481,9 @@ class IServClient:
     def get_twofactor_add_page(self):
         return self._get(TWOFACTOR_ADD_PATH)
 
-    def fetch(self, path, params=None):
+    def fetch(self, path, params=None, headers=None):
+        if headers:
+            return self._get_live(path, params=params, headers=dict(headers))
         return self._get(path, params=params)
 
     @staticmethod

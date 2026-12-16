@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.loader import async_get_integration
 
-from .api import Info, school_of_key
+from .api import Info, is_own_key, school_of_key
 from .card import async_register_card, async_remove_card
 from .const import (
     BRAND,
@@ -20,6 +20,7 @@ from .const import (
     KEY_MODULES,
     LEGACY_UNIQUE_ID,
     OPT_IN_CALENDAR_KINDS,
+    OWN_PROFILE_MODULES,
     unique_id_of,
 )
 from .coordinator import (
@@ -32,7 +33,7 @@ from .coordinator import (
     login_issue_id,
     selected_children,
 )
-from .devices import entry_device
+from .devices import create_device, device_ref, entry_device
 from .entity import child_identifier, child_unique_id, panel_url, school_device_info, school_identifier, school_unique_id
 from .online_feed import OnlineFeeds, async_remove_cloudhooks
 from .signals import async_fire_signals
@@ -71,10 +72,17 @@ def forget_entities_of_missing_modules(hass: HomeAssistant, entry: RanzenpostCon
     registry = er.async_get(hass)
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         school = info.school(_school_of_unique_id(entry.entry_id, entity.unique_id))
-        if school is None or not school.modules_known:
+        if school is None:
             continue
-        stale = tuple(f"_{key}" for key, module in KEY_MODULES.items() if not school.modules.has(module))
-        if not school.own_entries:
+        own = is_own_key(entity.unique_id.removeprefix(f"{DOMAIN}_{entry.entry_id}_"))
+        if not school.modules_known and not own:
+            continue
+        stale = tuple(
+            f"_{key}"
+            for key, module in KEY_MODULES.items()
+            if (own and module not in OWN_PROFILE_MODULES) or (school.modules_known and not school.modules.has(module))
+        )
+        if school.modules_known and not school.own_entries:
             stale += tuple(f"_{key}" for key in OPT_IN_CALENDAR_KINDS)
         if stale and entity.unique_id.endswith(stale):
             registry.async_remove(entity.entity_id)
@@ -89,6 +97,15 @@ def forget_devices_of_unselected_children(hass: HomeAssistant, entry: Ranzenpost
             continue
         device = entry_device(registry, entry.entry_id, child_identifier(entry.entry_id, child))
         if device is not None:
+            registry.async_remove_device(device.id)
+
+
+@callback
+def forget_devices_of_gone_own_profiles(hass: HomeAssistant, entry: RanzenpostConfigEntry, info: Info) -> None:
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        ref = device_ref(device)
+        if ref is not None and ref.is_child and info.own_profile_gone(ref.key):
             registry.async_remove_device(device.id)
 
 
@@ -164,7 +181,7 @@ def sync_device_names_and_links(hass: HomeAssistant, entry: RanzenpostConfigEntr
 @callback
 def rewrite_child_options(hass: HomeAssistant, entry: RanzenpostConfigEntry, info: Info) -> None:
     chosen = [str(item) for item in entry.options.get(CONF_CHILDREN) or []]
-    keys = child_option_keys(info, chosen)
+    keys = [key for key in child_option_keys(info, chosen) if not info.own_profile_gone(key)]
     if keys != chosen:
         hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_CHILDREN: keys})
 
@@ -198,11 +215,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: RanzenpostConfigEntry) -
     migrate_legacy_unique_ids(hass, entry, info)
     registry = dr.async_get(hass)
     for school in info.schools:
-        registry.async_get_or_create(
-            config_entry_id=entry.entry_id, **school_device_info(entry.entry_id, school, info)
-        )
+        create_device(registry, entry.entry_id, school_device_info(entry.entry_id, school, info))
     forget_entities_of_missing_modules(hass, entry, info)
     forget_devices_of_unselected_children(hass, entry, info)
+    forget_devices_of_gone_own_profiles(hass, entry, info)
     _remember_schools(hass, entry, info)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_register_card(hass)

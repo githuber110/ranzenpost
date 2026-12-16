@@ -453,7 +453,7 @@ function todayFreeChapter(chapter, child, iso) {
 
 function absenceOfChild(entry, childId, school) {
   const child = state.children.find((item) => item.key === childId);
-  if (!child) return false;
+  if (!child || isOwnProfile(child)) return false;
   const childSchool = connectionOfKey(childId);
   if (school && childSchool && school !== childSchool) return false;
   if (entry.student_id === null || entry.student_id === undefined || entry.student_id === "") {

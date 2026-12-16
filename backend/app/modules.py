@@ -19,7 +19,7 @@ from .iserv.messenger import (
     parse_bootstrap,
 )
 from .iserv.news import NEWS_PATH, is_news_page
-from .iserv.older_absences import older_list_present
+from .iserv.older_absences import OlderAbsenceShapeError, older_list_present, parse_older_absences
 from .iserv.pages import path_of
 from .iserv.texts import TEXTS_PATH, is_text_page
 from .iserv.whiteboards import WHITEBOARDS_PATH, is_whiteboard_page
@@ -136,7 +136,9 @@ LEGACY_TIMETABLE_PATH = "/iserv/timetable/"
 OLDER_ABSENCES = "absences-older"
 OLDER_ABSENCE_SEGMENT = "absence"
 OLDER_ABSENCE_PATH = "/iserv/absence/"
-PROBE_KEYS = MODULES + (LEGACY_TIMETABLE, OLDER_ABSENCES)
+SCHOOL_APP_ABSENCE_PAGE = "absences-page"
+SCHOOL_APP_ABSENCE_PAGE_PATH = "/iserv/dsa-absences/absence-parents"
+PROBE_KEYS = MODULES + (LEGACY_TIMETABLE, OLDER_ABSENCES, SCHOOL_APP_ABSENCE_PAGE)
 COVERED_BY = {"absence_obsolete": ABSENCES}
 MAIL = "mail"
 FILES = "file"
@@ -146,6 +148,17 @@ READ_PAGE_MODULES = ("print", "course-selection", "videoconference", "poll", "to
 LISTED_MODULES = (FILES, ADDRESSBOOK, MAILING_LISTS) + READ_PAGE_MODULES
 READ_BY_APP = frozenset({MAIL}) | frozenset(LISTED_MODULES)
 HISTORY_LIMIT = 30
+ABSENCE_PAGE_KEY = ("absence-page", ABSENCES)
+OLDER_LIST_KEY = ("older-list", ABSENCES)
+CHOICE_FIELD = "absences_choice"
+CHOICE_SCHOOL_APP = "school_app"
+CHOICE_BESIDE = "older_beside_school_app"
+CHOICE_OLDER = "older"
+CHOICE_NONE = "none"
+CONFIRM_SECONDS = 10 * 60
+LEAVE_OLDER_SECONDS = 3 * 24 * 3600
+FRESH_CHOICE_SECONDS = 24 * 3600
+FIRST_CHOICE_SECONDS = 45 * 60
 
 
 def default_registry():
@@ -300,6 +313,13 @@ def normalize(registry):
         cleaned = _clean_probe(probes.get(name))
         if cleaned is not None:
             base["probes"][name] = cleaned
+    choice = registry.get(CHOICE_FIELD)
+    if isinstance(choice, dict):
+        since, at = (
+            int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+            for value in (choice.get("since"), choice.get("at"))
+        )
+        base[CHOICE_FIELD] = _choice_state(str(choice.get("choice") or ""), at, str(choice.get("pending") or ""), since)
     checked = registry.get("checked_at")
     base["checked_at"] = int(checked) if isinstance(checked, (int, float)) and not isinstance(checked, bool) else 0
     base["iserv_version"] = str(registry.get("iserv_version") or "")
@@ -560,51 +580,149 @@ def with_legacy_timetable(unsupported):
     return list(unsupported) + [entry]
 
 
-def _older_absence_verdict(response):
-    verdict = classify(response, OLDER_ABSENCE_PATH)
-    if verdict == AVAILABLE and not older_list_present(getattr(response, "text", "") or ""):
-        return MISSING
-    return verdict
+def _page_answer(fetch, ledger):
+    status = ledger.status_of(ABSENCE_PAGE_KEY) if ledger is not None else 0
+    if status:
+        return _absence_page_record(status)
+    response = _probe(fetch, SCHOOL_APP_ABSENCE_PAGE_PATH, None)
+    status = int(getattr(response, "status_code", 0) or 0)
+    served = classify(response, SCHOOL_APP_ABSENCE_PAGE_PATH) == AVAILABLE
+    if ledger is not None and (served or status in MISSING_STATUSES):
+        ledger.note(ABSENCE_PAGE_KEY, status)
+    return _absence_page_record(status, served)
 
 
-def _older_absence_linked(links, earlier):
-    if any(entry["segment"] == OLDER_ABSENCE_SEGMENT for entry in links):
-        return True
-    record = (earlier or {}).get("probes", {}).get(OLDER_ABSENCES) or {}
-    return not links and record.get("verdict") == AVAILABLE
+def _absence_page_record(status, served=True):
+    verdict = MISSING if status in MISSING_STATUSES else (AVAILABLE if served and status == 200 else UNKNOWN)
+    return {
+        "path": path_pattern(SCHOOL_APP_ABSENCE_PAGE_PATH), "status": status, "content_type": "", "length": 0,
+        "final_path": "", "verdict": verdict,
+    }
 
 
-def _older_absence_probe(fetch, links, earlier, outcome):
-    if outcome == MISSING and _older_absence_linked(links, earlier):
-        response = _probe(fetch, OLDER_ABSENCE_PATH, None)
-        verdict = _older_absence_verdict(response)
-        if verdict == UNKNOWN and earlier is not None and earlier["probes"].get(OLDER_ABSENCES):
-            return earlier["probes"][OLDER_ABSENCES]
-        return probe_record(OLDER_ABSENCE_PATH, response, verdict)
-    if outcome == UNKNOWN and earlier is not None:
-        return earlier["probes"].get(OLDER_ABSENCES)
-    return None
+def _older_list_readable(response):
+    try:
+        parse_older_absences(getattr(response, "text", "") or "")
+    except OlderAbsenceShapeError:
+        return False
+    return True
 
 
-def older_absences_served(probes, outcomes):
-    record = probes.get(OLDER_ABSENCES) or {}
-    return record.get("verdict") == AVAILABLE and outcomes.get(ABSENCES) != AVAILABLE
+def _older_list_answer(fetch, linked, strict, ledger):
+    if not linked and ledger is not None and ledger.refused(OLDER_LIST_KEY):
+        return None, MISSING
+    response = _probe(fetch, OLDER_ABSENCE_PATH, None)
+    gone = classify(response, OLDER_ABSENCE_PATH) == MISSING and not _landed_on_login(response)
+    if gone:
+        if not linked and ledger is not None:
+            ledger.note(OLDER_LIST_KEY, _refusal_of(response) or 404)
+        return probe_record(OLDER_ABSENCE_PATH, response, MISSING), MISSING
+    readable = classify(response, OLDER_ABSENCE_PATH) == AVAILABLE and (
+        _older_list_readable(response) if strict else older_list_present(getattr(response, "text", "") or "")
+    )
+    verdict = AVAILABLE if readable else UNKNOWN
+    return probe_record(OLDER_ABSENCE_PATH, response, verdict), verdict
+
+
+def absence_choice(registry):
+    normalized = normalize(registry)
+    if not normalized["modules"][ABSENCES]:
+        return CHOICE_NONE
+    stored = (normalized.get(CHOICE_FIELD) or {}).get("choice")
+    if stored in (CHOICE_SCHOOL_APP, CHOICE_BESIDE, CHOICE_OLDER):
+        return stored
+    api = normalized["probes"].get(ABSENCES) or {}
+    older = normalized["probes"].get(OLDER_ABSENCES) or {}
+    return CHOICE_OLDER if older.get("verdict") == AVAILABLE and api.get("verdict") != AVAILABLE else CHOICE_SCHOOL_APP
+
+
+def _api_answer(outcome, record):
+    if outcome == MISSING and _is_login_path((record or {}).get("final_path") or ""):
+        return UNKNOWN
+    return outcome
+
+
+def _absence_candidate(fetch, links, earlier_choice, api, probes, ledger):
+    linked = any(entry["segment"] == OLDER_ABSENCE_SEGMENT for entry in links)
+    if api == UNKNOWN:
+        return ""
+    if api == AVAILABLE:
+        page = probes[SCHOOL_APP_ABSENCE_PAGE] = _page_answer(fetch, ledger)
+        if page["verdict"] == UNKNOWN:
+            return ""
+        if page["verdict"] == AVAILABLE:
+            return CHOICE_SCHOOL_APP
+    elif not linked and earlier_choice not in (CHOICE_BESIDE, CHOICE_OLDER):
+        return CHOICE_NONE
+    record, older = _older_list_answer(fetch, linked, api == AVAILABLE, ledger)
+    if record is not None:
+        probes[OLDER_ABSENCES] = record
+    if older == UNKNOWN:
+        return ""
+    if older == AVAILABLE:
+        return CHOICE_BESIDE if api == AVAILABLE else CHOICE_OLDER
+    return CHOICE_SCHOOL_APP if api == AVAILABLE else CHOICE_NONE
+
+
+def _change_seconds(earlier_choice, candidate, probes):
+    page = probes.get(SCHOOL_APP_ABSENCE_PAGE) or {}
+    if earlier_choice in (CHOICE_BESIDE, CHOICE_OLDER) and candidate == CHOICE_SCHOOL_APP and page.get("verdict") == MISSING:
+        return LEAVE_OLDER_SECONDS
+    return CONFIRM_SECONDS
+
+
+def _same_direction(first, second):
+    return first == second or {first, second} == {CHOICE_BESIDE, CHOICE_OLDER}
+
+
+def _choice_state(choice, at, pending="", since=0):
+    return {"choice": choice, "pending": pending, "since": since, "at": at}
+
+
+def _settled_choice(earlier, candidate, probes, now):
+    current = absence_choice(earlier)
+    state = earlier.get(CHOICE_FIELD) or _choice_state(current, 0)
+    if not candidate:
+        return _choice_state(current, state["at"], state["pending"], state["since"])
+    if candidate == current:
+        return _choice_state(current, state["at"])
+    if current == CHOICE_NONE:
+        return _choice_state(candidate, now)
+    since = state["since"] if _same_direction(state["pending"], candidate) and 0 < state["since"] <= now else now
+    if now - since >= _change_seconds(current, candidate, probes):
+        return _choice_state(candidate, now)
+    return _choice_state(current, state["at"], candidate, since)
+
+
+def _choice_is_fresh(state, now):
+    return bool(state["pending"]) or 0 <= now - state["at"] < FRESH_CHOICE_SECONDS
+
+
+def _choose_absences(fetch, links, earlier, outcome, probes, offered, now, ledger=None):
+    known = earlier if earlier is not None and earlier["checked_at"] else None
+    earlier_choice = absence_choice(known) if known is not None else ""
+    api = _api_answer(outcome, probes.get(ABSENCES))
+    candidate = _absence_candidate(fetch, links, earlier_choice, api, probes, ledger)
+    if known is not None:
+        settled = _settled_choice(known, candidate, probes, now)
+        for name in (SCHOOL_APP_ABSENCE_PAGE, OLDER_ABSENCES):
+            if name not in probes and name in known["probes"]:
+                probes[name] = known["probes"][name]
+    else:
+        fallback = CHOICE_SCHOOL_APP if offered else CHOICE_NONE
+        settled = _choice_state(candidate or fallback, now - FRESH_CHOICE_SECONDS + FIRST_CHOICE_SECONDS)
+    if _choice_is_fresh(settled, now) and ledger is not None:
+        for key in (ABSENCE_PAGE_KEY, OLDER_LIST_KEY, _ledger_key(ABSENCES), _linked_key(ABSENCES)):
+            ledger.forget(key)
+    return settled
 
 
 def older_absences(registry):
-    normalized = normalize(registry)
-    school_app = normalized["probes"].get(ABSENCES) or {}
-    record = normalized["probes"].get(OLDER_ABSENCES) or {}
-    return (
-        normalized["modules"][ABSENCES]
-        and record.get("verdict") == AVAILABLE
-        and school_app.get("verdict") != AVAILABLE
-    )
+    return absence_choice(registry) in (CHOICE_BESIDE, CHOICE_OLDER)
 
 
 def school_app_absences(registry):
-    normalized = normalize(registry)
-    return normalized["modules"][ABSENCES] and not older_absences(normalized)
+    return absence_choice(registry) in (CHOICE_SCHOOL_APP, CHOICE_BESIDE)
 
 
 def _linked_modules(links):
@@ -681,11 +799,9 @@ def detect(html, fetch, previous, clock=time.time, login_html="", school_app_tim
             flags[name] = name in linked
         else:
             flags[name] = True
-    older = _older_absence_probe(fetch, links, earlier, outcomes[ABSENCES])
-    if older is not None:
-        probes[OLDER_ABSENCES] = older
-    if older_absences_served(probes, outcomes):
-        flags[ABSENCES] = True
+    now = int(clock())
+    choice = _choose_absences(fetch, links, earlier, outcomes[ABSENCES], probes, flags[ABSENCES], now, ledger)
+    flags[ABSENCES] = choice["choice"] != CHOICE_NONE
     unsupported, unknown = split_links(links)
     if not links and earlier is not None:
         unsupported = earlier["unsupported"] + earlier["covered"]
@@ -698,7 +814,8 @@ def detect(html, fetch, previous, clock=time.time, login_html="", school_app_tim
         "unsupported": unsupported,
         "unknown": unknown,
         "probes": probes,
-        "checked_at": int(clock()),
+        CHOICE_FIELD: choice,
+        "checked_at": now,
         "iserv_version": version,
     }
 

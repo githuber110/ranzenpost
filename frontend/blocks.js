@@ -168,6 +168,7 @@
     limitOf,
     shownItems,
     offeredBlocks,
+    defaultOverviewBlocks,
     switchOf,
     normalizeOverviewBlocks,
     hiddenBlocks,

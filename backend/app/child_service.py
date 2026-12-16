@@ -12,7 +12,16 @@ from .iserv.errors import DataError, LoginError, OutageError, TwoFactorError
 from .iserv.letters import parse_letter_list
 from .letter_service import LETTERS_ARCHIVE_PATH, LETTERS_INDEX_PATH
 from .not_configured import ConnectionChangedError, NotConfiguredError
-from .store import LOGIN_REVISION_KEY, edit_config
+from .own_profile import OwnProfile, drop_from_config
+from .store import (
+    LOGIN_REVISION_KEY,
+    OWN_CHILD_PREFIX,
+    edit_config,
+    is_own_profile,
+    linked_children,
+    own_child_id,
+    transaction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +41,7 @@ def _moved_children(config, children):
     current_ids = {child["child_id"] for child in children}
     moves = []
     for entry in config.get("children") or []:
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or is_own_profile(entry):
             continue
         child_id = str(entry.get("child_id") or "")
         if child_id in current_ids:
@@ -85,6 +94,7 @@ class ChildService:
         self._account_ids = False
         self._page_refusal = (0.0, None, None)
         self._retired = False
+        self._own_profile = OwnProfile(connection)
 
     def retire(self):
         self._retired = True
@@ -93,6 +103,7 @@ class ChildService:
         self._page_ids = None
         self._account_ids = False
         self._page_refusal = (0.0, None, None)
+        self._own_profile.forget()
 
     def _remembered_page_refusal(self, client):
         stamp, error, refused_client = self._page_refusal
@@ -121,6 +132,15 @@ class ChildService:
             if isinstance(child, dict) and child.get("child_id")
         ]
 
+    def own_profile(self):
+        return self._own_profile.stored()
+
+    def names_own_profile(self, value):
+        return self._own_profile.is_named_by(value)
+
+    def look_for_own_profile_again(self):
+        self._own_profile.look_again()
+
     def authorized_child(self, child_id):
         child_id = str(child_id or "")
         stored = {child["child_id"] for child in self.stored_children()}
@@ -140,6 +160,35 @@ class ChildService:
 
     def children(self):
         marker = self._marker()
+        return self._linked_children(marker) or self._own_children(marker)
+
+    def _own_children(self, marker):
+        stored = self.stored_children()
+        if stored:
+            return self._own_profile.listed()
+        entry = self._own_profile.find()
+        if entry is not None:
+            self._learn_own_profile(entry, marker)
+        return self._own_profile.listed()
+
+    def _learn_own_profile(self, entry, marker):
+        current = []
+        added = []
+
+        def change(config):
+            current.append(self._current(config, marker))
+            if not current[-1] or any(child.get("child_id") for child in config.get("children") or [] if isinstance(child, dict)):
+                return
+            config["children"] = [entry]
+            added.append(entry)
+
+        edit_config(self.connection.store, change)
+        if not (current and current[-1]):
+            raise _changed_connection()
+        if added:
+            logger.info("school#%s no linked child, the account's own timetable is shown as its own profile", self.connection.id)
+
+    def _linked_children(self, marker):
         self.connection._timetable_page_denied = False
         listed = self._children_from_school_account()
         if listed:
@@ -202,7 +251,7 @@ class ChildService:
         return kept
 
     def _identities(self, children, source):
-        identities = _stored_identities(self.stored_children(), children)
+        identities = _stored_identities(linked_children(self.stored_children()), children)
         kept = sum(1 for child, source_id in identities if child["child_id"] != source_id)
         if kept:
             logger.info("school#%s kept %d child(ren) of the %s list under the stored id", self.connection.id, kept, source)
@@ -262,10 +311,26 @@ class ChildService:
             if added:
                 config["children"] = stored + added
 
+        if children:
+            self._forget_own_profile(marker)
         edit_config(self.connection.store, change)
         if added:
             logger.info("school#%s learned %d child(ren) it had not stored yet", self.connection.id, len(added))
         return bool(current) and current[-1]
+
+    def _forget_own_profile(self, marker):
+        if self.own_profile() is None:
+            return
+        store = self.connection.store
+        with transaction(store):
+            if not self._current(store.load_config(), marker):
+                return
+            forget = getattr(store, "forget_own_profile", None)
+            if callable(forget):
+                forget(self.connection.id)
+            edit_config(store, drop_from_config)
+        self._own_profile.forget()
+        logger.info("school#%s a child is linked now, the account's own profile was removed", self.connection.id)
 
     def _children_from_school_account(self):
         try:
@@ -294,6 +359,8 @@ class ChildService:
         return any(child.get("course_ids") for child in cached.values())
 
     def _cached_child(self, child_id):
+        if str(child_id).startswith(OWN_CHILD_PREFIX):
+            return self._own_profile.child(child_id)
         stamp, cached = self._children_cache
         if time.time() - stamp > SCHOOL_CACHE_SECONDS or child_id not in cached:
             listed = self._children_from_school_account()
@@ -366,11 +433,14 @@ class ChildService:
         failures = []
         confirmed = False
         school_app = self._school_app_absences()
+        own_profile = self.own_profile() is not None
         for module, read, confirms in (
             (modules.ABSENCES, self._school_app_children_or_raise, True),
             (modules.LETTERS, self._letter_children_or_raise, not school_app),
         ):
             if not self.connection.module_available(module) or (module == modules.ABSENCES and not school_app):
+                continue
+            if module == modules.LETTERS and own_profile:
                 continue
             try:
                 listed = read()
@@ -391,13 +461,20 @@ class ChildService:
         return []
 
     def _school_app_absences(self):
-        return self.connection.module_available(modules.ABSENCES) and not modules.older_absences(modules.registry_of(self.connection))
+        return self.connection.module_available(modules.ABSENCES) and modules.school_app_absences(modules.registry_of(self.connection))
+
+    def _without_the_account(self, students):
+        own = self.own_profile()
+        if own is None:
+            return students
+        return [student for student in students if own_child_id(student.get("id")) != own["child_id"]]
 
     def _school_app_lists_none(self):
         if not self._school_app_absences():
             return False
         try:
-            return self.connection._dsa().sick_note_children_listed() == []
+            listed = self.connection._dsa().sick_note_children_listed()
+            return listed is not None and not self._without_the_account(listed)
         except (OutageError, NotConfiguredError, requests.RequestException) + UPSTREAM_SIGN_IN_ERRORS:
             raise
         except Exception:
@@ -408,7 +485,8 @@ class ChildService:
         return self._school_app_rows(self.connection._dsa().sick_note_children_or_raise())
 
     def _children_from_school_app(self):
-        if modules.older_absences(modules.registry_of(self.connection)):
+        registry = modules.registry_of(self.connection)
+        if modules.older_absences(registry) and not modules.school_app_absences(registry):
             return []
         try:
             students = self.connection._dsa().sick_note_children()
@@ -427,7 +505,7 @@ class ChildService:
                 "class_full": student.get("class_full", ""),
                 "class_code": student.get("class_code", ""),
             }
-            for student in students
+            for student in self._without_the_account(students)
             if student.get("id") is not None and student.get("name")
         ]
 

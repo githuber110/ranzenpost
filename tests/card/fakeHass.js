@@ -19,6 +19,9 @@ export const OTHER_CHILDREN = [
   { id: `${SECOND_SCHOOL}:child-1`, deviceId: "device-3", name: "Alex", slug: "alex", school: SECOND_SCHOOL, entitySlug: "alex_other_school" },
   { id: `${SECOND_SCHOOL}:child-9`, deviceId: "device-4", name: "Robin", slug: "robin", school: SECOND_SCHOOL, entitySlug: "robin" },
 ];
+export const OWN_PROFILE = { id: `${SCHOOL}:own:640001`, deviceId: "device-own", name: "Noa", slug: "noa", school: SCHOOL, entitySlug: "noa" };
+export const SECOND_OWN_PROFILE = { ...OWN_PROFILE, id: `${SECOND_SCHOOL}:own:640001`, school: SECOND_SCHOOL };
+const OWN_PROFILE_MISSING = ["unread_letters", "unread_posts", "open_absences", "absences"];
 const CHILD_KEYS = {
   sensor: [
     "current_lesson",
@@ -69,7 +72,7 @@ const EXTRA_LESSONS = [
 ];
 
 function hasLessons(childId) {
-  return childId === CHILDREN[0].id;
+  return childId === CHILDREN[0].id || childId === OWN_PROFILE.id || childId === SECOND_OWN_PROFILE.id;
 }
 
 export function lessonsOf(childId) {
@@ -115,6 +118,7 @@ function toApiEvent(event) {
     teacher: event.teacher || "",
     ...(typeof event.substitution === "boolean" ? { substitution: event.substitution } : {}),
     ...(event.moved ? { moved: event.moved } : {}),
+    ...(event.shared_with ? { shared_with: event.shared_with } : {}),
   };
 }
 
@@ -240,7 +244,7 @@ function registryEntries(children, schools, without = [], ownEntries = false, sc
   for (const child of children) {
     for (const [platform, keys] of Object.entries(childKeys)) {
       for (const key of keys) {
-        if (without.includes(key)) continue;
+        if (without.includes(key) || (child.id.includes(":own:") && OWN_PROFILE_MISSING.includes(key))) continue;
         entries.push({
           entity_id: `${platform}.ranzenpost_${child.entitySlug}_${key}`,
           unique_id: `ranzenpost_${ENTRY_ID}_${child.id}_${key}`,
@@ -318,13 +322,20 @@ export function ownEntriesCalls(hass) {
   return hass.calls.ws.filter((call) => call.type === "ranzenpost/own_entries");
 }
 
+function childrenFor(overrides) {
+  if (overrides.childless || overrides.empty) return [];
+  if (overrides.ownProfile) return overrides.twoSchools ? [...CHILDREN, { ...SECOND_OWN_PROFILE, ...(overrides.ownNamed || {}) }] : [OWN_PROFILE];
+  return overrides.twoSchools ? [...CHILDREN, ...OTHER_CHILDREN] : CHILDREN;
+}
+
 export function makeHass(overrides = {}) {
   const schools = overrides.empty ? [] : overrides.twoSchools ? SCHOOLS : SCHOOLS.slice(0, 1);
-  const children = overrides.childless || overrides.empty ? [] : overrides.twoSchools ? [...CHILDREN, ...OTHER_CHILDREN] : CHILDREN;
+  const children = childrenFor(overrides);
   const many = schools.length > 1;
   const states = {
     ...childStates(CHILDREN[0], fixture("state_child_1")),
     ...childStates(CHILDREN[1], fixture("state_child_2")),
+    ...(overrides.ownProfile ? childStates(OWN_PROFILE, fixture("state_child_1")) : {}),
     ...(overrides.twoSchools ? childStates(OTHER_CHILDREN[0], fixture("state_child_2")) : {}),
     ...(overrides.twoSchools ? childStates(OTHER_CHILDREN[1], fixture("state_child_2")) : {}),
     ...Object.assign({}, ...schools.map((school) => schoolStates(fixture("school"), school, many, !!overrides.schoolEvents, !!overrides.schoolLists))),

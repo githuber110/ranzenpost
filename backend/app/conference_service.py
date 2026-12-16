@@ -58,7 +58,7 @@ from .iserv.dsa import name_words, names_one_child
 from .iserv.errors import DataError
 from .iserv.forms import browser_headers, find_login_form, parse_forms
 from .iserv.pages import path_of, status_of
-from .store import edit_config
+from .store import edit_config, linked_children
 
 logger = logging.getLogger(__name__)
 
@@ -266,7 +266,7 @@ class ConferenceService:
         except Exception:
             listed = []
         known = []
-        for child in listed or []:
+        for child in linked_children(listed):
             words = name_words(child.get("name")) if isinstance(child, dict) else frozenset()
             if words and child.get("child_id"):
                 known.append((str(child["child_id"]), words))

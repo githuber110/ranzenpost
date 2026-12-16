@@ -11,7 +11,7 @@ from custom_components.ranzenpost import async_remove_config_entry_device
 from custom_components.ranzenpost.const import DOMAIN
 from custom_components.ranzenpost.coordinator import login_issue_id
 
-from . import CHILD_1, CHILD_2, SCHOOL, SECOND_SCHOOL, fixture, mock_addon, route, setup_entry, two_schools_info
+from . import CHILD_1, CHILD_2, SCHOOL, SECOND_SCHOOL, find_device, fixture, mock_addon, route, setup_entry, two_schools_info
 
 CHILD_3 = f"{SCHOOL}:child-3"
 LESSONS = "calendar.ranzenpost_alex_lessons"
@@ -64,8 +64,8 @@ async def test_a_changed_child_set_reloads_the_entry_and_its_entities(hass, aioc
 async def test_a_device_of_a_child_the_school_no_longer_lists_may_be_removed(hass, aioclient_mock, frozen_now):
     entry = await setup_entry(hass, aioclient_mock)
     registry = dr.async_get(hass)
-    school = registry.async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
-    kim = registry.async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_2}")})
+    school = find_device(registry, (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
+    kim = find_device(registry, (DOMAIN, f"child:{entry.entry_id}:{CHILD_2}"))
 
     assert await async_remove_config_entry_device(hass, entry, school) is False
     assert await async_remove_config_entry_device(hass, entry, kim) is False
@@ -288,7 +288,7 @@ async def test_removing_the_entry_deletes_its_login_repair_issue(hass, aioclient
 
 async def test_the_device_of_a_child_taken_out_of_the_options_may_be_removed(hass, aioclient_mock, frozen_now):
     entry = await setup_entry(hass, aioclient_mock)
-    kim = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"child:{entry.entry_id}:{CHILD_2}")})
+    kim = find_device(dr.async_get(hass), (DOMAIN, f"child:{entry.entry_id}:{CHILD_2}"))
     assert await async_remove_config_entry_device(hass, entry, kim) is False
 
     hass.config_entries.async_update_entry(entry, options={**entry.options, "children": [CHILD_1]})
@@ -320,5 +320,5 @@ async def test_the_school_device_follows_a_new_app_version(hass, aioclient_mock,
     mock_addon(aioclient_mock, info=newer)
     await poll(hass, frozen_now)
 
-    school = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"school:{entry.entry_id}:{SCHOOL}")})
+    school = find_device(dr.async_get(hass), (DOMAIN, f"school:{entry.entry_id}:{SCHOOL}"))
     assert school.sw_version == "2699.1.0"

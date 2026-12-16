@@ -137,3 +137,38 @@ async def test_switching_the_calendar_off_later_forgets_the_school_events_calend
     assert entry.state is ConfigEntryState.LOADED
     assert er.async_get(hass).async_get(SCHOOL_EVENTS) is None
     assert hass.states.get(HOLIDAYS) is not None
+
+
+def two_schools_with_calendar():
+    info = two_schools_info()
+    for school in info["schools"]:
+        school["modules"]["calendar"] = True
+    return info
+
+
+def accounts_asked(aioclient_mock, school):
+    return {call[1].query.get("accounts") for call in school_events_calls(aioclient_mock) if call[1].query.get("school") == school}
+
+
+async def test_the_addon_learns_which_school_events_calendars_are_active(hass, aioclient_mock, frozen_now):
+    entry = await setup_entry(hass, aioclient_mock, info=two_schools_with_calendar())
+    aioclient_mock.mock_calls.clear()
+    entry.runtime_data.events.clear()
+    frozen_now.tick(timedelta(minutes=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert accounts_asked(aioclient_mock, SCHOOL) == {f"{SCHOOL},{SECOND_SCHOOL}"}
+    assert accounts_asked(aioclient_mock, SECOND_SCHOOL) == {f"{SCHOOL},{SECOND_SCHOOL}"}
+
+
+async def test_a_calendar_switched_off_in_home_assistant_is_not_named(hass, aioclient_mock, frozen_now):
+    entry = await setup_entry(hass, aioclient_mock, info=two_schools_with_calendar())
+    registry = er.async_get(hass)
+    first = registry.async_get_entity_id("calendar", DOMAIN, f"{DOMAIN}_{entry.entry_id}_school_{SCHOOL}_school_events")
+    registry.async_update_entity(first, disabled_by=er.RegistryEntryDisabler.USER)
+    aioclient_mock.mock_calls.clear()
+    entry.runtime_data.events.clear()
+    frozen_now.tick(timedelta(minutes=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert accounts_asked(aioclient_mock, SECOND_SCHOOL) == {SECOND_SCHOOL}

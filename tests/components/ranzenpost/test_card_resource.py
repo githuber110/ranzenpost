@@ -63,7 +63,7 @@ async def test_the_card_file_is_served(hass, aioclient_mock, frozen_now, hass_st
 
 
 async def test_yaml_mode_logs_how_to_add_the_resource(hass, aioclient_mock, frozen_now, caplog):
-    assert await async_setup_component(hass, "lovelace", {"lovelace": {"mode": "yaml"}})
+    assert await async_setup_component(hass, "lovelace", {"lovelace": {"resource_mode": "yaml"}})
     caplog.set_level(logging.INFO)
 
     entry = await setup_entry(hass, aioclient_mock)
